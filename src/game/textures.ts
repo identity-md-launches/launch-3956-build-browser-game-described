@@ -1,382 +1,202 @@
-// Every texture in the game is painted here, in code, when the game starts.
-// Nothing is downloaded.
+// Every surface in the game is painted here, in code, when the game starts.
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
+import { clamp01, lerp, makeRng, noiseField, smooth } from './util';
 
-/** Small repeatable random number generator, so the garden is the same every visit. */
-export function makeRng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = s;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+/** A colour map with the relief that belongs to it. */
+export interface Surface { map: THREE.CanvasTexture; bump: THREE.CanvasTexture }
 
-/** Tiling fractal noise, size x size values from 0 to 1. */
-export function fbmField(size: number, basePeriod: number, octaves: number, seed: number): Float32Array {
-  const out = new Float32Array(size * size);
-  const rand = makeRng(seed);
-  let amp = 0.5;
-  let total = 0;
-  let period = basePeriod;
-  for (let o = 0; o < octaves; o += 1) {
-    const lattice = new Float32Array(period * period);
-    for (let i = 0; i < lattice.length; i += 1) lattice[i] = rand();
-    const cell = size / period;
-    for (let y = 0; y < size; y += 1) {
-      const fy = y / cell;
-      const y0 = Math.floor(fy) % period;
-      const y1 = (y0 + 1) % period;
-      let ty = fy - Math.floor(fy);
-      ty = ty * ty * (3 - 2 * ty);
-      for (let x = 0; x < size; x += 1) {
-        const fx = x / cell;
-        const x0 = Math.floor(fx) % period;
-        const x1 = (x0 + 1) % period;
-        let tx = fx - Math.floor(fx);
-        tx = tx * tx * (3 - 2 * tx);
-        const a = lattice[y0 * period + x0];
-        const b = lattice[y0 * period + x1];
-        const c = lattice[y1 * period + x0];
-        const d = lattice[y1 * period + x1];
-        out[y * size + x] += amp * (a + (b - a) * tx + (c - a) * ty + (a - b - c + d) * tx * ty);
-      }
-    }
-    total += amp;
-    amp *= 0.5;
-    period *= 2;
-  }
-  for (let i = 0; i < out.length; i += 1) out[i] /= total;
-  return out;
-}
+export const context = (canvas: HTMLCanvasElement): CanvasRenderingContext2D => canvas.getContext('2d') as CanvasRenderingContext2D;
 
-function finish(canvas: HTMLCanvasElement, repeat: boolean, colour: boolean): THREE.CanvasTexture {
+export function finish(canvas: HTMLCanvasElement, colour: boolean, repeat = true): THREE.CanvasTexture {
   const texture = new THREE.CanvasTexture(canvas);
-  if (repeat) {
-    texture.wrapS = THREE.RepeatWrapping;
-    texture.wrapT = THREE.RepeatWrapping;
-  }
+  if (repeat) { texture.wrapS = THREE.RepeatWrapping; texture.wrapT = THREE.RepeatWrapping; }
   if (colour) texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
-  texture.needsUpdate = true;
   return texture;
 }
 
-function context(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
-  return canvas.getContext('2d') as CanvasRenderingContext2D;
-}
-
-/** Weathered stone with moss and cracks, for walls, pillars and the gate. */
-export function stoneTexture(kit: Kit, seed: number): THREE.CanvasTexture {
-  const size = 512;
-  const canvas = kit.canvas2d(size, size);
-  const ctx = context(canvas);
-  const image = ctx.createImageData(size, size);
-  const body = fbmField(size, 4, 6, seed);
-  const moss = fbmField(size, 3, 4, seed + 11);
-  const grain = fbmField(size, 64, 2, seed + 23);
-  for (let i = 0; i < size * size; i += 1) {
-    const shade = 0.3 + body[i] * 1.15 + (grain[i] - 0.5) * 0.5;
-    let r = 0.4 * shade;
-    let g = 0.42 * shade;
-    let b = 0.47 * shade;
-    const m = Math.min(1, Math.max(0, (moss[i] - 0.54) * 7));
-    r += (0.2 * shade - r) * m * 0.8;
-    g += (0.33 * shade - g) * m * 0.8;
-    b += (0.17 * shade - b) * m * 0.8;
-    image.data[i * 4] = Math.min(255, r * 255);
-    image.data[i * 4 + 1] = Math.min(255, g * 255);
-    image.data[i * 4 + 2] = Math.min(255, b * 255);
-    image.data[i * 4 + 3] = 255;
-  }
-  ctx.putImageData(image, 0, 0);
-  const rand = makeRng(seed + 5);
-  ctx.lineCap = 'round';
-  for (let c = 0; c < 14; c += 1) {
-    let x = rand() * size;
-    let y = rand() * size;
-    let angle = rand() * Math.PI * 2;
-    ctx.strokeStyle = `rgba(12, 13, 16, ${0.35 + rand() * 0.4})`;
-    ctx.lineWidth = 0.8 + rand() * 1.6;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    const steps = 6 + Math.floor(rand() * 10);
-    for (let s = 0; s < steps; s += 1) {
-      angle += (rand() - 0.5) * 1.1;
-      x += Math.cos(angle) * (8 + rand() * 14);
-      y += Math.sin(angle) * (8 + rand() * 14);
-      ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-  }
-  return finish(canvas, true, true);
-}
-
-/** Flagstone paving. Returns the colour map and a matching height map. */
-export function pavingTextures(kit: Kit, seed: number): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
-  const size = 1024;
-  const cells = 8;
-  const cell = size / cells;
-  const canvas = kit.canvas2d(size, size);
-  const ctx = context(canvas);
-  const heightCanvas = kit.canvas2d(size, size);
-  const hctx = context(heightCanvas);
-  const rand = makeRng(seed);
-  ctx.fillStyle = '#0d100b';
-  ctx.fillRect(0, 0, size, size);
-  hctx.fillStyle = '#000';
-  hctx.fillRect(0, 0, size, size);
-  // A grid of corners, each nudged, so every stone is an uneven four-sided slab.
-  const nudge: Array<[number, number]> = [];
-  for (let i = 0; i < cells * cells; i += 1) nudge.push([(rand() - 0.5) * cell * 0.4, (rand() - 0.5) * cell * 0.4]);
-  const corner = (i: number, j: number): [number, number] => {
-    const n = nudge[(((j % cells) + cells) % cells) * cells + (((i % cells) + cells) % cells)];
-    return [i * cell + n[0], j * cell + n[1]];
-  };
-  const mid = (p: [number, number], q: [number, number], t: number): [number, number] => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
-  const slab = (points: Array<[number, number]>) => {
-    const cx = points.reduce((sum, p) => sum + p[0], 0) / points.length;
-    const cy = points.reduce((sum, p) => sum + p[1], 0) / points.length;
-    const tone = 74 + Math.floor(rand() * 58);
-    const warm = Math.floor(rand() * 12) - 4;
-    const level = 140 + Math.floor(rand() * 100);
-    const shrink = 0.84 + rand() * 0.04;
-    for (const c of [ctx, hctx]) {
-      c.fillStyle = c === ctx ? `rgb(${tone + warm}, ${tone + Math.floor(warm / 2)}, ${tone + 5 - warm})` : `rgb(${level}, ${level}, ${level})`;
-      c.strokeStyle = c.fillStyle;
-      c.lineJoin = 'round';
-      c.lineWidth = 9;
-      // Drawn nine times over so slabs that cross an edge wrap to the other side.
-      for (let oy = -size; oy <= size; oy += size) {
-        for (let ox = -size; ox <= size; ox += size) {
-          c.beginPath();
-          points.forEach((p, k) => {
-            const x = cx + (p[0] - cx) * shrink + ox;
-            const y = cy + (p[1] - cy) * shrink + oy;
-            if (k === 0) c.moveTo(x, y); else c.lineTo(x, y);
-          });
-          c.closePath();
-          c.fill();
-          c.stroke();
-        }
-      }
-    }
-  };
-  for (let j = 0; j < cells; j += 1) {
-    for (let i = 0; i < cells; i += 1) {
-      const a = corner(i, j);
-      const b = corner(i + 1, j);
-      const c = corner(i + 1, j + 1);
-      const d = corner(i, j + 1);
-      const roll = rand();
-      if (roll < 0.22) {
-        const t = 0.35 + rand() * 0.3;
-        slab([a, mid(a, b, t), mid(d, c, t), d]);
-        slab([mid(a, b, t), b, c, mid(d, c, t)]);
-      } else if (roll < 0.44) {
-        const t = 0.35 + rand() * 0.3;
-        slab([a, b, mid(b, c, t), mid(a, d, t)]);
-        slab([mid(a, d, t), mid(b, c, t), c, d]);
-      } else {
-        slab([a, b, c, d]);
-      }
-    }
-  }
-  const image = ctx.getImageData(0, 0, size, size);
-  const himage = hctx.getImageData(0, 0, size, size);
-  const body = fbmField(size, 4, 7, seed + 3);
-  const moss = fbmField(size, 5, 5, seed + 17);
-  const pits = fbmField(size, 128, 2, seed + 29);
-  for (let i = 0; i < size * size; i += 1) {
-    const pit = 0.9 + pits[i] * 0.2;
-    const shade = (0.45 + body[i] * 1.1) * pit;
-    const gap = image.data[i * 4] < 40;
-    const m = Math.min(1, Math.max(0, (moss[i] - (gap ? 0.28 : 0.55)) * 6));
-    let r = image.data[i * 4] * shade;
-    let g = image.data[i * 4 + 1] * shade;
-    let b = image.data[i * 4 + 2] * shade;
-    r += (40 * shade - r) * m * 0.85;
-    g += (66 * shade - g) * m * 0.85;
-    b += (36 * shade - b) * m * 0.85;
-    image.data[i * 4] = Math.min(255, r);
-    image.data[i * 4 + 1] = Math.min(255, g);
-    image.data[i * 4 + 2] = Math.min(255, b);
-    const h = Math.min(255, himage.data[i * 4] * (0.6 + body[i] * 0.7) * pit + m * 40);
-    himage.data[i * 4] = h;
-    himage.data[i * 4 + 1] = h;
-    himage.data[i * 4 + 2] = h;
-  }
-  // Round the slab edges in the height map, or every joint reads as a drawn line.
-  const heights = new Float32Array(size * size);
-  for (let i = 0; i < size * size; i += 1) heights[i] = himage.data[i * 4];
-  const mask = size - 1;
-  for (let pass = 0; pass < 3; pass += 1) {
-    for (let y = 0; y < size; y += 1) {
-      for (let x = 0; x < size; x += 1) {
-        const i = y * size + x;
-        heights[i] = (heights[i] * 2 + heights[y * size + ((x + 1) & mask)] + heights[y * size + ((x - 1) & mask)] + heights[((y + 1) & mask) * size + x] + heights[((y - 1) & mask) * size + x]) / 6;
-      }
-    }
-  }
-  for (let i = 0; i < size * size; i += 1) {
-    himage.data[i * 4] = heights[i];
-    himage.data[i * 4 + 1] = heights[i];
-    himage.data[i * 4 + 2] = heights[i];
-  }
-  ctx.putImageData(image, 0, 0);
-  hctx.putImageData(himage, 0, 0);
-  return { map: finish(canvas, true, true), bump: finish(heightCanvas, true, false) };
-}
-
-/** Dead bark: dark vertical streaks. */
-export function barkTexture(kit: Kit, seed: number): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = kit.canvas2d(size, size);
-  const ctx = context(canvas);
-  const rand = makeRng(seed);
-  ctx.fillStyle = '#2a2622';
-  ctx.fillRect(0, 0, size, size);
-  for (let i = 0; i < 260; i += 1) {
-    const x = rand() * size;
-    const tone = 20 + Math.floor(rand() * 50);
-    ctx.strokeStyle = `rgba(${tone + 8}, ${tone + 4}, ${tone}, ${0.3 + rand() * 0.5})`;
-    ctx.lineWidth = 1 + rand() * 3;
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.bezierCurveTo(x + (rand() - 0.5) * 30, size * 0.33, x + (rand() - 0.5) * 30, size * 0.66, x, size);
-    ctx.stroke();
-  }
-  return finish(canvas, true, true);
-}
-
-/** A tuft of grass blades on a clear background. */
-export function grassTexture(kit: Kit, seed: number): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = kit.canvas2d(size, size);
-  const ctx = context(canvas);
-  const rand = makeRng(seed);
-  ctx.clearRect(0, 0, size, size);
-  for (let i = 0; i < 34; i += 1) {
-    const x = 24 + rand() * (size - 48);
-    const lean = (rand() - 0.5) * 90;
-    const height = size * (0.35 + rand() * 0.6);
-    const width = 3 + rand() * 4.5;
-    const tone = 0.55 + rand() * 0.45;
-    ctx.fillStyle = `rgb(${Math.floor(118 * tone)}, ${Math.floor(150 * tone)}, ${Math.floor(104 * tone)})`;
-    ctx.beginPath();
-    ctx.moveTo(x - width, size);
-    ctx.quadraticCurveTo(x - width * 0.5 + lean * 0.25, size - height * 0.6, x + lean, size - height);
-    ctx.quadraticCurveTo(x + width * 0.5 + lean * 0.25, size - height * 0.6, x + width, size);
-    ctx.closePath();
-    ctx.fill();
-  }
-  return finish(canvas, false, true);
-}
-
-/** Soft round glow, white to clear. */
-export function glowTexture(kit: Kit): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = kit.canvas2d(size, size);
-  const ctx = context(canvas);
-  const gradient = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
-  gradient.addColorStop(0.25, 'rgba(255, 255, 255, 0.55)');
-  gradient.addColorStop(0.6, 'rgba(255, 255, 255, 0.12)');
-  gradient.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, size, size);
-  return finish(canvas, false, true);
-}
-
-/** A flame tongue: wide at the base, pointed at the top. */
-export function flameTexture(kit: Kit): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = kit.canvas2d(size, size);
-  const ctx = context(canvas);
-  ctx.clearRect(0, 0, size, size);
-  for (let layer = 0; layer < 5; layer += 1) {
-    const t = layer / 4;
-    const width = size * (0.36 - t * 0.2);
-    const top = size * (0.06 + t * 0.3);
-    ctx.fillStyle = `rgba(255, 255, 255, ${0.14 + t * 0.2})`;
-    ctx.beginPath();
-    ctx.moveTo(size / 2, top);
-    ctx.bezierCurveTo(size / 2 + width * 0.5, size * 0.4, size / 2 + width, size * 0.62, size / 2 + width * 0.7, size * 0.86);
-    ctx.quadraticCurveTo(size / 2, size * 1.02, size / 2 - width * 0.7, size * 0.86);
-    ctx.bezierCurveTo(size / 2 - width, size * 0.62, size / 2 - width * 0.5, size * 0.4, size / 2, top);
-    ctx.fill();
-  }
-  const image = ctx.getImageData(0, 0, size, size);
-  // Soften the stacked shapes into one tongue.
-  for (let pass = 0; pass < 2; pass += 1) {
-    for (let y = 1; y < size - 1; y += 1) {
-      for (let x = 1; x < size - 1; x += 1) {
-        const i = (y * size + x) * 4 + 3;
-        image.data[i] = (image.data[i] * 2 + image.data[i - 4] + image.data[i + 4] + image.data[i - size * 4] + image.data[i + size * 4]) / 6;
-      }
-    }
-  }
-  ctx.putImageData(image, 0, 0);
-  return finish(canvas, false, true);
-}
-
-/** A blotchy patch of ground mist. */
-export function mistTexture(kit: Kit, seed: number): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = kit.canvas2d(size, size);
-  const ctx = context(canvas);
-  const image = ctx.createImageData(size, size);
-  const body = fbmField(size, 3, 5, seed);
+/** Fill a colour and a height canvas a pixel at a time. paint writes r, g, b, height (0 to 1) into its last argument. */
+function surface(kit: Kit, size: number, paint: (i: number, x: number, y: number, out: Float32Array) => void): Surface {
+  const colour = kit.canvas2d(size, size);
+  const height = kit.canvas2d(size, size);
+  const a = context(colour).createImageData(size, size);
+  const b = context(height).createImageData(size, size);
+  const out = new Float32Array(4);
   for (let y = 0; y < size; y += 1) {
     for (let x = 0; x < size; x += 1) {
       const i = y * size + x;
-      const dx = (x - size / 2) / (size / 2);
-      const dy = (y - size / 2) / (size / 2);
-      const edge = Math.max(0, 1 - Math.sqrt(dx * dx + dy * dy));
-      const value = Math.max(0, body[i] - 0.3) * 1.6 * edge * edge;
-      image.data[i * 4] = 255;
-      image.data[i * 4 + 1] = 255;
-      image.data[i * 4 + 2] = 255;
-      image.data[i * 4 + 3] = Math.min(255, value * 255);
+      paint(i, x, y, out);
+      for (let c = 0; c < 3; c += 1) {
+        a.data[i * 4 + c] = clamp01(out[c]) * 255;
+        b.data[i * 4 + c] = clamp01(out[3]) * 255;
+      }
+      a.data[i * 4 + 3] = 255;
+      b.data[i * 4 + 3] = 255;
     }
   }
-  ctx.putImageData(image, 0, 0);
-  return finish(canvas, false, true);
+  context(colour).putImageData(a, 0, 0);
+  context(height).putImageData(b, 0, 0);
+  return { map: finish(colour, true), bump: finish(height, false) };
 }
 
-/** Worn, scratched metal plate in neutral grey, tinted by the material colour. */
-export function metalTexture(kit: Kit, seed: number): THREE.CanvasTexture {
+/** Wood with its grain running up the texture, in as many boards as asked (0: one round log). */
+export function wood(kit: Kit, seed: number, boards: number, dark: number): Surface {
+  const size = 512;
+  const grain = noiseField(size, 48, 3, 4, seed);
+  const broad = noiseField(size, 6, 2, 3, seed + 3);
+  const rand = makeRng(seed + 9);
+  const tone = Array.from({ length: Math.max(1, boards) }, () => 0.82 + rand() * 0.36);
+  const knots = Array.from({ length: 7 }, () => ({ x: rand() * size, y: rand() * size, r: 5 + rand() * 9 }));
+  return surface(kit, size, (i, x, y, out) => {
+    const across = (x / size) * Math.max(1, boards);
+    const board = Math.floor(across);
+    const seam = boards ? smooth(0, 0.035, Math.min(across - board, 1 - across + board)) : 1;
+    let ring = 0;
+    for (const k of knots) {
+      const d = Math.hypot(x - k.x, (y - k.y) * 0.6) / k.r;
+      if (d < 2.4) ring = Math.max(ring, (1 - smooth(0.5, 2.4, d)) * (0.75 + 0.25 * Math.sin(d * 9)));
+    }
+    const line = Math.pow(grain[i], 1.4);
+    const shade = (0.6 + line * 0.46 + (broad[i] - 0.5) * 0.36) * tone[board] * (1 - ring * 0.4) * lerp(0.25, 1, seam) * dark;
+    out[0] = 0.94 * shade;
+    out[1] = 0.77 * shade;
+    out[2] = 0.55 * shade;
+    out[3] = (0.35 + line * 0.5 - ring * 0.2) * seam;
+  });
+}
+
+export function stone(kit: Kit): Surface {
+  const size = 512;
+  const rand = makeRng(77);
+  const cells = 6;
+  const points = Array.from({ length: cells * cells }, (_, i) => ({ x: ((i % cells) + 0.15 + rand() * 0.7) / cells, y: (Math.floor(i / cells) + 0.15 + rand() * 0.7) / cells, t: 0.7 + rand() * 0.5, w: rand() }));
+  const rough = noiseField(size, 12, 12, 5, 78);
+  return surface(kit, size, (i, x, y, out) => {
+    const px = x / size + (rough[i] - 0.5) * 0.05;
+    const py = y / size + (rough[i] - 0.5) * 0.05;
+    let d1 = 9;
+    let d2 = 9;
+    let near = points[0];
+    for (const p of points) {
+      let dx = Math.abs(px - p.x);
+      let dy = Math.abs(py - p.y);
+      dx = Math.min(dx, 1 - dx);
+      dy = Math.min(dy, 1 - dy) * 1.35;
+      const d = dx * dx + dy * dy;
+      if (d < d1) { d2 = d1; d1 = d; near = p; } else if (d < d2) d2 = d;
+    }
+    const gap = smooth(0.006, 0.04, Math.sqrt(d2) - Math.sqrt(d1));
+    const shade = near.t * (0.55 + rough[i] * 0.6) * lerp(0.32, 1, gap);
+    out[0] = lerp(0.52, 0.62, near.w) * shade;
+    out[1] = lerp(0.5, 0.53, near.w) * shade;
+    out[2] = lerp(0.5, 0.44, near.w) * shade;
+    out[3] = gap * (0.6 + rough[i] * 0.4);
+  });
+}
+
+/** Plain speckled ground: one tint, two scales of noise. Grass, bark, rock, skin and leaves all start here. */
+export function speckle(kit: Kit, seed: number, period: number, size: number, low: readonly [number, number, number], high: readonly [number, number, number], contrast = 1): Surface {
+  const fine = noiseField(size, period, period, 4, seed);
+  const broad = noiseField(size, 4, 4, 3, seed + 1);
+  return surface(kit, size, (i, _x, _y, out) => {
+    const t = clamp01(0.5 + (fine[i] - 0.5) * 1.8 * contrast + (broad[i] - 0.5) * 0.7);
+    out[0] = lerp(low[0], high[0], t);
+    out[1] = lerp(low[1], high[1], t);
+    out[2] = lerp(low[2], high[2], t);
+    out[3] = fine[i];
+  });
+}
+
+/** Woven cloth: canvas, shirt, curtain. threads across the texture. */
+export function cloth(kit: Kit, threads: number, depth: number): Surface {
   const size = 256;
+  const noise = noiseField(size, 32, 32, 3, 401);
+  return surface(kit, size, (i, x, y, out) => {
+    const u = (x / size) * threads;
+    const v = (y / size) * threads;
+    const over = (Math.floor(u) + Math.floor(v)) % 2 === 0;
+    const h = (over ? Math.sin((u % 1) * Math.PI) : Math.sin((v % 1) * Math.PI)) * 0.8 + noise[i] * 0.2;
+    const shade = 1 - depth + depth * h + (noise[i] - 0.5) * 0.12;
+    out[0] = shade;
+    out[1] = shade;
+    out[2] = shade;
+    out[3] = h;
+  });
+}
+
+/** A round braided rug. */
+export function rug(kit: Kit): Surface {
+  const size = 512;
+  const bands: ReadonlyArray<readonly [number, number, number]> = [[0.62, 0.24, 0.18], [0.86, 0.72, 0.5], [0.24, 0.36, 0.42], [0.8, 0.62, 0.4], [0.5, 0.2, 0.16], [0.36, 0.42, 0.3], [0.88, 0.76, 0.56]];
+  const noise = noiseField(size, 40, 40, 3, 211);
+  return surface(kit, size, (i, x, y, out) => {
+    const dx = x / size - 0.5;
+    const dy = y / size - 0.5;
+    const r = Math.hypot(dx, dy) * 2 * 14;
+    const ring = Math.floor(r);
+    const braid = Math.sin(Math.atan2(dy, dx) * (ring + 1) * 7 + ring) * 0.5 + 0.5;
+    const edge = Math.sin((r % 1) * Math.PI);
+    const c = bands[ring % bands.length];
+    const shade = (0.55 + braid * 0.25 + noise[i] * 0.3) * (0.55 + edge * 0.45);
+    out[0] = c[0] * shade;
+    out[1] = c[1] * shade;
+    out[2] = c[2] * shade;
+    out[3] = edge * (0.5 + braid * 0.5);
+  });
+}
+
+/** A soft round puff with painterly edges, white on clear: clouds, smoke and mist. */
+export function puff(kit: Kit): THREE.CanvasTexture {
+  const size = 128;
   const canvas = kit.canvas2d(size, size);
   const ctx = context(canvas);
   const image = ctx.createImageData(size, size);
-  const body = fbmField(size, 4, 5, seed);
-  const wear = fbmField(size, 6, 4, seed + 9);
+  const noise = noiseField(size, 5, 5, 4, 55);
   for (let i = 0; i < size * size; i += 1) {
-    let shade = 0.78 + body[i] * 0.3;
-    const w = Math.min(1, Math.max(0, (wear[i] - 0.6) * 6));
-    shade *= 1 - w * 0.45;
-    image.data[i * 4] = Math.min(255, shade * 255);
-    image.data[i * 4 + 1] = Math.min(255, shade * (1 - w * 0.12) * 255);
-    image.data[i * 4 + 2] = Math.min(255, shade * (1 - w * 0.25) * 255);
-    image.data[i * 4 + 3] = 255;
+    const dx = (i % size) / size - 0.5;
+    const dy = Math.floor(i / size) / size - 0.5;
+    const d = Math.hypot(dx, dy) * 2 + (noise[i] - 0.5) * 0.7;
+    image.data[i * 4] = 255;
+    image.data[i * 4 + 1] = 255;
+    image.data[i * 4 + 2] = 255;
+    image.data[i * 4 + 3] = 255 * (1 - smooth(0.3, 0.86, d)) * (1 - smooth(0.85, 1, Math.hypot(dx, dy) * 2));
   }
   ctx.putImageData(image, 0, 0);
-  const rand = makeRng(seed + 2);
-  for (let i = 0; i < 70; i += 1) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const length = 6 + rand() * 30;
-    const angle = (rand() - 0.5) * 0.6;
-    ctx.strokeStyle = `rgba(255, 255, 255, ${0.05 + rand() * 0.12})`;
-    ctx.lineWidth = 0.6;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + Math.cos(angle) * length, y + Math.sin(angle) * length);
-    ctx.stroke();
+  return finish(canvas, true, false);
+}
+
+export function glow(kit: Kit, power: number): THREE.CanvasTexture {
+  const canvas = kit.canvas2d(64, 64);
+  const ctx = context(canvas);
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  for (let i = 0; i <= 8; i += 1) g.addColorStop(i / 8, `rgba(255,255,255,${Math.pow(1 - i / 8, power).toFixed(3)})`);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  return finish(canvas, true, false);
+}
+
+/** A tongue of fire, standing on its base. */
+export function flame(kit: Kit): THREE.CanvasTexture {
+  const w = 64;
+  const h = 128;
+  const canvas = kit.canvas2d(w, h);
+  const ctx = context(canvas);
+  const image = ctx.createImageData(w, h);
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const up = 1 - y / h;
+      const width = 0.42 * Math.pow(1 - up, 0.65) * smooth(-0.02, 0.16, up) + 0.01;
+      const d = Math.abs(x / w - 0.5 + Math.sin(up * 7) * 0.05 * up) / width;
+      const a = 1 - smooth(0.2, 1, d);
+      const hot = a * (1 - up * 0.75);
+      const i = (y * w + x) * 4;
+      image.data[i] = 255;
+      image.data[i + 1] = 110 + 140 * hot;
+      image.data[i + 2] = 20 + 150 * hot * hot;
+      image.data[i + 3] = 255 * a * (1 - up * 0.4);
+    }
   }
-  return finish(canvas, true, true);
+  ctx.putImageData(image, 0, 0);
+  return finish(canvas, true, false);
 }
