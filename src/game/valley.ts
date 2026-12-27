@@ -6,6 +6,7 @@ import { matte } from './build';
 import { LAKE, lakeEdge, landHeight } from './land';
 import { glow, speckle } from './textures';
 import { clamp01, lerp, makeRng, smooth } from './util';
+import type { Weather } from './weather';
 
 const SKY_VERTEX = `
 varying vec3 vDir;
@@ -18,14 +19,39 @@ uniform vec3 uTop;
 uniform vec3 uLow;
 uniform vec3 uGlow;
 uniform vec3 uSun;
+uniform float uGloom;
+uniform float uStars;
+uniform float uTime;
 varying vec3 vDir;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
 void main() {
   vec3 d = normalize(vDir);
   float up = max(d.y, 0.0);
   vec3 c = mix(uLow, uTop, pow(smoothstep(0.0, 0.62, up), 0.75));
   float s = max(dot(d, uSun), 0.0);
   c += uGlow * (pow(s, 6.0) * 0.22 * (1.0 - smoothstep(0.0, 0.5, up)) + pow(s, 90.0) * 0.5);
-  c += uGlow * smoothstep(0.99955, 0.9998, s) * 6.0;
+  c += uGlow * smoothstep(0.99955, 0.9998, s) * 6.0 * (1.0 - uGloom);
+  if (uGloom > 0.01) {
+    // Rain cloud: a low ceiling that thins toward the far hills.
+    vec2 q = d.xz / (up + 0.16) * 1.6 + vec2(uTime * 0.03, 0.0);
+    float n = noise(q) * 0.55 + noise(q * 2.3 + 4.0) * 0.3 + noise(q * 5.1) * 0.15;
+    float cover = smoothstep(0.62 - uGloom * 0.62, 0.85 - uGloom * 0.3, n) * uGloom;
+    c = mix(c, mix(vec3(0.3, 0.35, 0.41), vec3(0.62, 0.66, 0.69), n) * mix(1.15, 0.8, up), cover * 0.9);
+  }
+  if (uStars > 0.01) {
+    vec2 g = vec2(atan(d.x, -d.z) * 46.0, asin(clamp(d.y, -1.0, 1.0)) * 46.0);
+    vec2 cell = floor(g);
+    float pick = hash(cell);
+    vec2 off = vec2(hash(cell + 3.1), hash(cell + 7.7)) * 0.7 + 0.15;
+    float star = smoothstep(0.09, 0.0, length(fract(g) - off)) * step(0.86, pick);
+    c += vec3(1.0, 0.95, 0.86) * star * uStars * smoothstep(0.1, 0.4, up) * (0.7 + 0.3 * sin(uTime * 2.0 + pick * 60.0));
+  }
   gl_FragColor = vec4(c, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -49,7 +75,11 @@ export interface Valley {
   evening: number;
   /** What a white cloud looks like in this light. */
   cloud: THREE.Color;
-  update(dt: number, day: number): void;
+  /** How lit the lamps are: at dusk, and a little under a rain cloud. */
+  lamps: number;
+  /** The colour of the sky low down. */
+  low: THREE.Color;
+  update(dt: number, day: number, weather: Weather): void;
 }
 
 export function buildValley(kit: Kit, scene: THREE.Scene, wind: { value: number }): Valley {
@@ -157,7 +187,7 @@ export function buildValley(kit: Kit, scene: THREE.Scene, wind: { value: number 
   scene.add(lake);
 
   // ---- sky and light -------------------------------------------------------
-  const uniforms = { uTop: { value: new THREE.Color() }, uLow: { value: new THREE.Color() }, uGlow: { value: new THREE.Color() }, uSun: { value: new THREE.Vector3(0, 1, 0) } };
+  const uniforms = { uTop: { value: new THREE.Color() }, uLow: { value: new THREE.Color() }, uGlow: { value: new THREE.Color() }, uSun: { value: new THREE.Vector3(0, 1, 0) }, uGloom: { value: 0 }, uStars: { value: 0 }, uTime: { value: 0 } };
   const dome = new THREE.Mesh(new THREE.SphereGeometry(760, 40, 24), new THREE.ShaderMaterial({ uniforms, vertexShader: SKY_VERTEX, fragmentShader: SKY_FRAGMENT, side: THREE.BackSide, depthWrite: false }));
   dome.renderOrder = -2;
   scene.add(dome);
@@ -222,7 +252,9 @@ export function buildValley(kit: Kit, scene: THREE.Scene, wind: { value: number 
     sunDirection: uniforms.uSun.value,
     evening: 0,
     cloud: new THREE.Color(1, 1, 1),
-    update(dt, day) {
+    lamps: 0,
+    low: uniforms.uLow.value,
+    update(dt, day, weather) {
       let i = 0;
       while (i < HOURS.length - 2 && day > HOURS[i + 1].t) i += 1;
       const from = HOURS[i];
@@ -230,10 +262,17 @@ export function buildValley(kit: Kit, scene: THREE.Scene, wind: { value: number 
       const k = clamp01((day - from.t) / (to.t - from.t));
       uniforms.uTop.value.copy(a.setHex(from.top)).lerp(b.setHex(to.top), k);
       uniforms.uLow.value.copy(a.setHex(from.low)).lerp(b.setHex(to.low), k);
+      const { gloom } = weather;
+      uniforms.uTop.value.lerp(a.setHex(0x6f7f8e), gloom * 0.75);
+      uniforms.uLow.value.lerp(a.setHex(0xa7b3b8), gloom * 0.75);
+      uniforms.uGloom.value = gloom;
+      uniforms.uStars.value = smooth(0.9, 1, day);
+      uniforms.uTime.value += dt;
       sun.color.copy(a.setHex(from.sun)).lerp(b.setHex(to.sun), k);
       uniforms.uGlow.value.copy(sun.color);
-      sun.intensity = lerp(from.power, to.power, k);
-      fill.intensity = lerp(from.fill, to.fill, k);
+      sun.intensity = lerp(from.power, to.power, k) * (1 - gloom * 0.8);
+      fill.intensity = lerp(from.fill, to.fill, k) * (1 - gloom * 0.12);
+      fog.density = lerp(0.0016, 0.0034, Math.max(weather.mist * 0.85, gloom * 0.6));
       fill.color.copy(uniforms.uLow.value).lerp(uniforms.uTop.value, 0.35).lerp(a.setRGB(1, 1, 1), 0.35);
       fog.color.copy(uniforms.uLow.value).lerp(uniforms.uTop.value, 0.12);
       // From the left in the morning, over the shoulder at noon, down behind the far hills at the end.
@@ -243,14 +282,15 @@ export function buildValley(kit: Kit, scene: THREE.Scene, wind: { value: number 
       uniforms.uSun.value.set(Math.sin(turn) * Math.cos(h), Math.sin(h), -Math.cos(turn) * Math.cos(h));
       sun.position.copy(sun.target.position).addScaledVector(uniforms.uSun.value, 30);
       halo.position.copy(uniforms.uSun.value).multiplyScalar(700);
-      halo.material.color.copy(sun.color).multiplyScalar(lerp(0.1, 0.5, smooth(0.7, 0.95, day)));
+      halo.material.color.copy(sun.color).multiplyScalar(lerp(0.1, 0.5, smooth(0.7, 0.95, day)) * (1 - gloom));
       valley.evening = smooth(0.76, 0.96, day);
-      valley.cloud.copy(sun.color).lerp(a.setRGB(1, 1, 1), 0.45 * (1 - valley.evening)).multiplyScalar(lerp(1.02, 0.8, valley.evening));
-      ripples.bump.offset.x += dt * 0.012;
+      valley.lamps = Math.max(valley.evening, gloom * 0.5);
+      valley.cloud.copy(sun.color).lerp(a.setRGB(1, 1, 1), 0.45 * (1 - valley.evening)).multiplyScalar(lerp(1.02, 0.8, valley.evening) * (1 - gloom * 0.36));
+      ripples.bump.offset.x += dt * (0.012 + weather.rain * 0.05);
       ripples.bump.offset.y += dt * 0.02;
-      if (Math.abs(day - madeAt) > 0.045) { madeAt = day; reflect(); }
+      if (Math.abs(day - madeAt) > 0.03) { madeAt = day; reflect(); }
     },
   };
-  valley.update(0, 0);
+  valley.update(0, 0, { mist: 1, gloom: 0, rain: 0, bow: 0, dusk: 0 });
   return valley;
 }

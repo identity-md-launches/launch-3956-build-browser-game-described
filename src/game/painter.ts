@@ -9,7 +9,7 @@ const EYE_HEIGHT = 1.62;
 export const WALK = 2.5;
 
 export interface Target {
-  id: 'pigment' | 'jar' | 'brush' | 'squirrel' | 'bob' | 'fire' | 'hook' | 'acorn';
+  id: 'pigment' | 'jar' | 'brush' | 'squirrel' | 'bob' | 'fire' | 'hook' | 'acorn' | 'bed' | 'well' | 'board';
   index: number;
   at: THREE.Vector3;
   /** How wide it is to aim at, and from how far it can be reached, in metres. */
@@ -65,9 +65,9 @@ export class Painter {
   dab(): void { this.dabbing = 1; }
   show(visible: boolean): void { this.hands.visible = visible; }
 
-  walk(dt: number, input: InputState, steady: boolean): void {
+  walk(dt: number, input: InputState, steady: boolean, zoom: number): void {
     // The hand slows a little over the canvas, so small aims are easy on a stick or a thumb.
-    const care = steady && input.device !== 'keyboard' ? 0.6 : 1;
+    const care = (steady && input.device !== 'keyboard' ? 0.6 : 1) * (1 - zoom * 0.6);
     this.settling = Math.max(0, this.settling - dt);
     if (this.settling <= 0) {
       this.yaw -= input.look.x * care;
@@ -118,7 +118,7 @@ export class Painter {
   }
 
   /** The brush in the corner of the view, and its dab toward the canvas. */
-  animate(dt: number, clock: number): void {
+  animate(dt: number, clock: number, zoom: number): void {
     this.dabbing = Math.max(0, this.dabbing - dt * 4.2);
     this.swap = Math.min(1, this.swap + dt * 4.5);
     const poke = Math.sin(this.dabbing * Math.PI);
@@ -126,7 +126,7 @@ export class Painter {
     const low = 1 - this.swap;
     this.hands.position.set(
       0.23 * narrow - 0.05 * poke - this.sway.x * 0.5,
-      -0.17 + Math.sin(clock * 1.3) * 0.003 - Math.abs(Math.sin(this.stride * Math.PI)) * 0.012 * this.bob - low * low * 0.25 + poke * 0.055 - this.sway.y * 0.4,
+      -0.17 + Math.sin(clock * 1.3) * 0.003 - Math.abs(Math.sin(this.stride * Math.PI)) * 0.012 * this.bob - low * low * 0.25 - zoom * 0.4 + poke * 0.055 - this.sway.y * 0.4,
       -0.46 - poke * 0.13,
     );
     this.hands.rotation.set(-0.95 - poke * 0.35, 0, 0.42 * narrow + 0.1 + poke * 0.12);

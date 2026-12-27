@@ -17,13 +17,13 @@ const MOST_PARTS = 5;
 
 /** What is on the brush: up to five dips, the newest pushing out the oldest, and how much paint is left. */
 export class BrushPaint {
-  parts: number[] = [];
+  parts: Pigment[] = [];
   load = 0;
   readonly color = new THREE.Color(0xd8cdb6);
   name = 'Clean';
 
-  dip(index: number): void {
-    this.parts.push(index);
+  dip(paint: Pigment): void {
+    this.parts.push(paint);
     if (this.parts.length > MOST_PARTS) this.parts.shift();
     this.load = 1;
     mix(this.parts, this.color);
@@ -41,12 +41,12 @@ export class BrushPaint {
 }
 
 /** Paint mixes by what it soaks up, not by adding light: blue and yellow make green. */
-export function mix(parts: readonly number[], out: THREE.Color): THREE.Color {
+export function mix(parts: readonly Pigment[], out: THREE.Color): THREE.Color {
   let r = 0;
   let g = 0;
   let b = 0;
   for (const p of parts) {
-    const c = PIGMENTS[p].color;
+    const c = p.color;
     r += Math.log(c.r + 0.012);
     g += Math.log(c.g + 0.012);
     b += Math.log(c.b + 0.012);

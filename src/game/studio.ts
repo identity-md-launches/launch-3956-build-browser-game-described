@@ -4,7 +4,7 @@ import type { Kit } from '../platform/kit/types';
 import { Batch, block, log, matte, roughen } from './build';
 import { PIGMENTS } from './pigments';
 import { cloth, flame, glow, rug, speckle, stone, wood } from './textures';
-import { ease, lerp, makeRng } from './util';
+import { backOut, ease, lerp, makeRng } from './util';
 
 /** A block nobody can walk through, seen from above. */
 export interface Wall { x0: number; x1: number; z0: number; z1: number }
@@ -37,13 +37,23 @@ export interface Studio {
   mixture: THREE.Color;
   water: THREE.Color;
   bobCanvas: THREE.Mesh;
+  /** Places on the palette for paint made from petals. */
+  wells: THREE.Vector3[];
+  /** Put petal paint in a well, or empty it. */
+  fillWell(index: number, color: THREE.Color | null): void;
   /** Hang a canvas from an earlier day on the back wall. */
   hangEarlier(slot: number, texture: THREE.Texture): void;
   frame: THREE.Object3D;
   update(dt: number, clock: number, fire: number, evening: number): void;
 }
 
-interface Hole { x0: number; x1: number; y0: number; y1: number }
+export interface Hole { x0: number; x1: number; y0: number; y1: number }
+
+/** The openings in the front wall: the big window and the door to the deck. */
+export const PANE: Hole = { x0: -2.75, x1: 1.95, y0: 0.72, y1: 3.02 };
+export const DOOR: Hole = { x0: 2.72, x1: 3.88, y0: 0, y1: 2.2 };
+/** How many petal paints the palette has room for. */
+export const WELLS = 4;
 
 export function buildStudio(kit: Kit, scene: THREE.Scene, painted: THREE.Texture, bobPainted: THREE.Texture): Studio {
   const rand = makeRng(88);
@@ -73,8 +83,8 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, painted: THREE.Texture
       }
     }
   };
-  const pane: Hole = { x0: -2.75, x1: 1.95, y0: 0.72, y1: 3.02 };
-  const door: Hole = { x0: 2.72, x1: 3.88, y0: 0, y1: 2.2 };
+  const pane = PANE;
+  const door = DOOR;
   wallX(-3.62, [pane, door]);
   wallX(3.62, []);
   for (const x of [-4.62, 4.62]) for (let y = 0.12; y < EAVE + 0.05; y += 0.27) batch.add(logs, log(0.17, 7.5, 'z', shifts()), x, y, 0);
@@ -234,13 +244,13 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, painted: THREE.Texture
   plate.receiveShadow = true;
   board.add(plate);
   const paintSkin = speckle(kit, 87, 16, 128, [0.82, 0.82, 0.82], [1, 1, 1], 0.8);
-  const heap = (color: THREE.ColorRepresentation, x: number, z: number, r: number, seed: number): THREE.MeshStandardMaterial => {
+  const heap = (color: THREE.ColorRepresentation, x: number, z: number, r: number, seed: number): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> => {
     const material = matte(paintSkin, color, 0.28, 3);
     const mesh = new THREE.Mesh(roughen(new THREE.SphereGeometry(r, 20, 14), 0.07, seed).scale(1, 0.42, 0.9), material);
     mesh.position.set(x, 0.014, z);
     mesh.castShadow = true;
     board.add(mesh);
-    return material;
+    return mesh;
   };
   const pigments = PIGMENTS.map((p, i) => {
     const x = -0.42 + i * 0.168;
@@ -248,8 +258,14 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, painted: THREE.Texture
     heap(p.color, x, z, 0.06, i * 3);
     return new THREE.Vector3(x, 0.03, z).applyEuler(board.rotation).add(board.position);
   });
-  const mixed = heap(0xd8cdb6, 0.02, 0.1, 0.095, 40);
+  const mixed = heap(0xd8cdb6, 0.02, 0.1, 0.095, 40).material;
   mixed.roughness = 0.2;
+  // Four empty places for paint made from petals.
+  const welled = [[-0.36, 0.055], [-0.2, 0.13], [0.24, 0.125], [0.39, 0.045]].map(([x, z], i) => {
+    const mesh = heap(0xffffff, x, z, 0.05, 50 + i);
+    mesh.visible = false;
+    return { mesh, age: 9, at: new THREE.Vector3(x, 0.03, z).applyEuler(board.rotation).add(board.position) };
+  });
 
   // The water jar, and four mugs with a brush in each.
   const jar = new THREE.Vector3(table.x + 0.53, table.y + 0.12, table.z - 0.1);
@@ -331,6 +347,12 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, painted: THREE.Texture
       { x0: -4.5, x1: -2.5, z0: -4, z1: -1.6 },
     ],
     picture, canvas, easelPose, hookPose, pigments, jar, brushes, stood, mixture, water, bobCanvas, frame,
+    wells: welled.map((w) => w.at),
+    fillWell(index, color) {
+      const w = welled[index];
+      w.mesh.visible = color !== null;
+      if (color) { w.mesh.material.color.copy(color); w.age = 0; }
+    },
     hangEarlier(slot, texture) {
       const group = new THREE.Group();
       const face = new THREE.Mesh(new THREE.PlaneGeometry(0.96, 0.64), canvasMaterial(texture));
@@ -357,6 +379,7 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, painted: THREE.Texture
       lantern.intensity = 2.6 + evening * 6;
       shadeMaterial.emissiveIntensity = 0.08 + evening * 1.1;
       bulbMaterial.emissiveIntensity = 0.5 + evening * 3;
+      for (const w of welled) { w.age += dt; w.mesh.scale.setScalar(Math.max(0.01, backOut((w.age - 0.5) / 0.6))); }
       mixed.color.lerp(mixture, 1 - Math.exp(-dt * 9));
       waterMaterial.color.lerp(water, 1 - Math.exp(-dt * 3));
     },
@@ -408,4 +431,7 @@ export function buildBrush(kit: Kit, kind: number): { group: THREE.Group; tip: T
 export const ACORN_SPOTS: readonly THREE.Vector3[] = [
   new THREE.Vector3(3.2, 0, -5.6), new THREE.Vector3(5.2, 0, -5.9), new THREE.Vector3(6.2, 0, -5.1), new THREE.Vector3(4.5, 0, -4.6),
   new THREE.Vector3(-1.7, 0, 2.3), new THREE.Vector3(3.2, 0, 2.9), new THREE.Vector3(-3.9, 0, -0.6), new THREE.Vector3(2.7, 0, -2.5),
+  new THREE.Vector3(2.95, 0, -4.75), new THREE.Vector3(5.7, 0, -5.45),
 ];
+/** How many trees must be painted before each spot has an acorn. The more trees, the more come down. */
+export const ACORN_TREES: readonly number[] = [0, 3, 6, 9, 0, 0, 0, 0, 5, 12];

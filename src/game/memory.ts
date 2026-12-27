@@ -2,8 +2,9 @@
 // visits as a few short strings, and painted again from them.
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
-import { PAINT_H, PAINT_W, strokeOn, underpaint, type Kind, type Painting, type Placed } from './painting';
+import { PAINT_H, PAINT_W, guestOn, strokeOn, underpaint, type Guest, type Kind, type Painting, type Placed } from './painting';
 import type { Scenery } from './scenery';
+import { VISITOR_IDS } from './sketches';
 import type { Studio } from './studio';
 import { context, finish } from './textures';
 import { clamp } from './util';
@@ -49,6 +50,22 @@ export function loadDabs(kit: Kit): Dab[] {
   return dabs;
 }
 
+const GUEST_KEY = 'guests';
+export function saveGuests(kit: Kit, guests: readonly Guest[]): void {
+  kit.store.set(GUEST_KEY, guests.map((g) => LETTERS[VISITOR_IDS.indexOf(g.id)] + digit(g.u) + digit(g.v) + digit(g.tall * 4)).join(''));
+}
+export function loadGuests(kit: Kit): Guest[] {
+  const text = kit.store.get(GUEST_KEY);
+  const guests: Guest[] = [];
+  if (typeof text !== 'string') return guests;
+  for (let i = 0; i + 4 <= text.length; i += 4) {
+    const n = [0, 1, 2, 3].map((k) => LETTERS.indexOf(text.charAt(i + k)));
+    if (n.some((v) => v < 0) || n[0] >= VISITOR_IDS.length) continue;
+    guests.push({ id: VISITOR_IDS[n[0]], u: n[1] / 63, v: n[2] / 63, tall: n[3] / 252 });
+  }
+  return guests;
+}
+
 export class Gallery {
   private slots: Array<{ canvas: HTMLCanvasElement; texture: THREE.CanvasTexture }> = [];
   private next = 0;
@@ -70,7 +87,7 @@ export class Gallery {
 
   keep(painting: Painting): void { this.hang((canvas) => painting.copyTo(canvas)); }
 
-  repaint(dabs: readonly Dab[], scenery: Scenery): void {
+  repaint(dabs: readonly Dab[], guests: readonly Guest[], scenery: Scenery): void {
     if (!dabs.length) return;
     this.hang((canvas) => {
       const ctx = context(canvas);
@@ -78,6 +95,7 @@ export class Gallery {
       const placed: Placed[] = dabs.map((d) => scenery.locate(d.kind, d.u, d.v, d.color, d.seed));
       const depth = (p: Placed) => (p.kind === 'mountain' ? 1000 : p.kind === 'cloud' && p.z < -280 ? 900 : -p.z);
       for (const p of placed.sort((a, b) => depth(b) - depth(a))) strokeOn(ctx, p, canvas.width, canvas.height);
+      for (const g of guests) guestOn(ctx, g, canvas.width, canvas.height);
     });
   }
 }

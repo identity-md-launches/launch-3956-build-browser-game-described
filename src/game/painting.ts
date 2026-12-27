@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
 import { groundAt, horizonAt, lakeEdge, onCanvas } from './land';
 import { isLeafy } from './pigments';
+import { drawVisitor, type VisitorId } from './sketches';
 import { context, finish } from './textures';
 import { clamp, clamp01, lerp, makeRng } from './util';
 
@@ -21,6 +22,12 @@ export interface Placed {
   size: number;
   color: THREE.Color;
   seed: number;
+}
+
+/** A visitor put into the picture: who, where on the canvas, and how tall in canvas heights. */
+export interface Guest { id: VisitorId; u: number; v: number; tall: number }
+export function guestOn(ctx: CanvasRenderingContext2D, g: Guest, width: number, height: number): void {
+  drawVisitor(ctx, g.id, g.u * width, (1 - g.v) * height, Math.max(height * 0.034, g.tall * height), 'paint');
 }
 
 export const PAINT_W = 960;
@@ -242,14 +249,14 @@ export class Painting {
   readonly texture: THREE.CanvasTexture;
   count = 0;
   private base: HTMLCanvasElement;
-  /** Back to front: mountains, clouds, far ground, near ground. */
+  /** Back to front: mountains, clouds, far ground, near ground, and whoever has come to visit. */
   private layers: HTMLCanvasElement[];
 
   constructor(private kit: Kit) {
     this.canvas = kit.canvas2d(PAINT_W, PAINT_H);
     this.base = kit.canvas2d(PAINT_W, PAINT_H);
     underpaint(context(this.base), PAINT_W, PAINT_H);
-    this.layers = [0, 1, 2, 3].map(() => kit.canvas2d(PAINT_W, PAINT_H));
+    this.layers = [0, 1, 2, 3, 4].map(() => kit.canvas2d(PAINT_W, PAINT_H));
     this.texture = finish(this.canvas, true, false);
     this.compose();
   }
@@ -266,6 +273,11 @@ export class Painting {
     else if (p.kind !== 'mountain') layer = onCanvas(p.x, p.y, p.z).scale > 0.022 ? 3 : 2;
     strokeOn(context(this.layers[layer]), p, PAINT_W, PAINT_H);
     this.count += 1;
+    this.compose();
+  }
+
+  addGuest(g: Guest): void {
+    guestOn(context(this.layers[4]), g, PAINT_W, PAINT_H);
     this.compose();
   }
 

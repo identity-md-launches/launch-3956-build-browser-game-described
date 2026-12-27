@@ -149,6 +149,8 @@ export function buildBob(kit: Kit, scene: THREE.Scene): Bob {
 export interface Squirrel {
   at: THREE.Vector3;
   feed(): void;
+  /** A little jump, as when she has something for you. */
+  hop(): void;
   update(dt: number, clock: number, eye: THREE.Vector3): void;
 }
 
@@ -195,6 +197,7 @@ export function buildSquirrel(kit: Kit, scene: THREE.Scene): Squirrel {
   return {
     at: SILL.clone().add(new THREE.Vector3(0, 0.14, 0)),
     feed() { eating = 6; hop = 1; },
+    hop() { hop = 0.5; },
     update(dt, clock, eye) {
       eating = Math.max(0, eating - dt);
       hop = Math.max(0, hop - dt * 1.7);

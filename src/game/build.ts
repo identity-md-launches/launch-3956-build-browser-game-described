@@ -75,3 +75,13 @@ export function roughen(g: THREE.BufferGeometry, amount: number, seed: number): 
   g.computeVertexNormals();
   return g;
 }
+
+/** A shape painted one colour, moved into place, ready to be merged with others under one vertex-coloured material. */
+export function tinted(g: THREE.BufferGeometry, hex: number, x = 0, y = 0, z = 0): THREE.BufferGeometry {
+  const out = g.index ? g.toNonIndexed() : g;
+  const c = new THREE.Color(hex);
+  const colors = new Float32Array(out.attributes.position.count * 3);
+  for (let i = 0; i < colors.length; i += 3) colors.set([c.r, c.g, c.b], i);
+  out.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return out.translate(x, y, z);
+}

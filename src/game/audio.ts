@@ -3,7 +3,7 @@
 import type { Kit } from '../platform/kit/types';
 import { lerp } from './util';
 
-export type SoundName = 'dab' | 'cloud' | 'knife' | 'dip' | 'wash' | 'take' | 'dry' | 'gather' | 'nibble' | 'log' | 'step' | 'deck' | 'idea' | 'hang' | 'hello';
+export type SoundName = 'dab' | 'cloud' | 'knife' | 'dip' | 'wash' | 'take' | 'dry' | 'gather' | 'nibble' | 'log' | 'step' | 'deck' | 'idea' | 'hang' | 'hello' | 'sow' | 'pour' | 'open' | 'pick' | 'meet' | 'aim' | 'fall' | 'seed';
 
 export interface Bed {
   evening: number;
@@ -13,6 +13,8 @@ export interface Bed {
   outside: number;
   /** 0 to 1: how full the valley is. The tune grows with it. */
   life: number;
+  /** 0 to 1: how hard it rains. */
+  rain: number;
 }
 
 export interface Sound {
@@ -74,6 +76,11 @@ export function createSound(kit: Kit): Sound {
   loop(breeze.filter);
   const hearth = filtered('lowpass', 420, 0.6, 0);
   loop(hearth.filter);
+  // Rain: a hiss in the open, and a low drumming on the roof.
+  const shower = filtered('bandpass', 2600, 0.35, 0);
+  loop(shower.filter);
+  const roof = filtered('lowpass', 520, 0.4, 0);
+  loop(roof.filter);
   // Crickets: one high tone, chopped quickly and then slowly.
   const cricket = ctx.createOscillator();
   cricket.frequency.value = 4350;
@@ -183,6 +190,17 @@ export function createSound(kit: Kit): Sound {
       else if (name === 'step') { blip(105 + Math.random() * 18, 62, 0.07, 0.1); swish(420, 220, 0.05, 0.05, 1); }
       else if (name === 'deck') { blip(150 + Math.random() * 25, 90, 0.08, 0.1); swish(800, 400, 0.05, 0.05, 1); }
       else if (name === 'idea') [0, 4, 7, 12].forEach((n, i) => pluck(NOTE(12 + n), 0.09, 1.3, t + i * 0.09, 0.5));
+      else if (name === 'sow') { blip(190, 95, 0.1, 0.18); swish(420, 210, 0.2, 0.26, 1.1); }
+      else if (name === 'pour') {
+        swish(900, 1700, 1.05, 0.16, 1.1, 0.45);
+        for (let i = 0; i < 9; i += 1) blip(700 + Math.random() * 1200, 1500, 0.04, 0.03, 0.5 + i * 0.1 + Math.random() * 0.04);
+        [7, 12].forEach((n, i) => pluck(NOTE(n), 0.07, 1.2, t + 0.62 + i * 0.1, 0.4));
+      } else if (name === 'open') [12, 16, 19, 24, 28].forEach((n, i) => pluck(NOTE(n), 0.08, 1.8, t + i * 0.075, 0.45));
+      else if (name === 'pick') { blip(520, 300, 0.06, 0.12); swish(2200, 1100, 0.2, 0.12, 1.4); [19, 26].forEach((n, i) => pluck(NOTE(n), 0.08, 1.1, t + 0.35 + i * 0.09, 0.4)); }
+      else if (name === 'meet') { for (let i = 0; i < 4; i += 1) swish(3400, 2300, 0.07, 0.07, 1.6, i * 0.09); [7, 14, 19, 23].forEach((n, i) => pluck(NOTE(n), 0.08, 2, t + 0.1 + i * 0.12, 0.3)); }
+      else if (name === 'aim') [0, 7, 12, 16, 19, 24].forEach((n, i) => pluck(NOTE(n), 0.11, 2.6, t + i * 0.1, 0.5));
+      else if (name === 'fall') { blip(420, 210, 0.06, 0.07); blip(380, 220, 0.05, 0.04, 0.16); blip(360, 230, 0.04, 0.02, 0.27); }
+      else if (name === 'seed') { blip(760, 1180, 0.08, 0.09); pluck(NOTE(19), 0.07, 0.8, t + 0.08, 0.4); }
       else if (name === 'hello') [7, 12].forEach((n, i) => pluck(NOTE(n), 0.08, 1, t + i * 0.12, 0.3));
       else { blip(130, 85, 0.2, 0.3, 2.75); [-12, 0, 4, 7, 11, 14, 19].forEach((n, i) => pluck(NOTE(n), 0.13, 4.5, t + 2.9 + i * 0.13, 0.5)); }
     },
@@ -192,6 +210,8 @@ export function createSound(kit: Kit): Sound {
       breeze.gain.gain.setTargetAtTime(lerp(0.02, 0.1, bed.outside) * (0.75 + Math.sin(t * 0.31) * 0.35), t, 0.4);
       breeze.filter.frequency.setTargetAtTime(340 + Math.sin(t * 0.23) * 130, t, 0.5);
       hearth.gain.gain.setTargetAtTime(0.02 + bed.fire * 0.16, t, 0.3);
+      shower.gain.gain.setTargetAtTime(bed.rain * lerp(0.045, 0.12, bed.outside), t, 0.5);
+      roof.gain.gain.setTargetAtTime(bed.rain * lerp(0.2, 0.06, bed.outside) * (0.9 + Math.sin(t * 1.7) * 0.1), t, 0.5);
       crickets.gain.setTargetAtTime(bed.evening * lerp(0.012, 0.028, bed.outside) * (0.6 + Math.sin(t * 2.1) * 0.4), t, 0.1);
       popIn -= dt;
       if (popIn <= 0) {
@@ -200,12 +220,18 @@ export function createSound(kit: Kit): Sound {
       }
       birdIn -= dt;
       if (birdIn <= 0) {
-        birdIn = 2.2 + Math.random() * 5 + bed.evening * 9;
-        const base = 2300 + Math.random() * 1500;
-        const level = lerp(0.016, 0.034, bed.outside);
-        const kind = Math.random();
-        const n = 2 + Math.floor(Math.random() * 4);
-        for (let i = 0; i < n; i += 1) blip(base * (kind > 0.5 ? 1 + (i % 2) * 0.22 : 1.25 - i * 0.05), base * (kind > 0.5 ? 1.18 : 0.96), 0.09 + kind * 0.07, level, i * (0.13 + kind * 0.07));
+        birdIn = 2.2 + Math.random() * 5 + bed.evening * 9 + bed.rain * 8;
+        if (bed.evening > 0.6 && Math.random() < 0.6) {
+          // An owl, a long way off.
+          blip(392, 380, 0.22, 0.05); blip(330, 322, 0.5, 0.055, 0.38);
+          birdIn += 3;
+        } else {
+          const base = 2300 + Math.random() * 1500;
+          const level = lerp(0.016, 0.034, bed.outside);
+          const kind = Math.random();
+          const n = 2 + Math.floor(Math.random() * 4);
+          for (let i = 0; i < n; i += 1) blip(base * (kind > 0.5 ? 1 + (i % 2) * 0.22 : 1.25 - i * 0.05), base * (kind > 0.5 ? 1.18 : 0.96), 0.09 + kind * 0.07, level, i * (0.13 + kind * 0.07));
+        }
       }
       if (nextBeat < t) nextBeat = t + 0.05;
       while (nextBeat < t + 0.25) {

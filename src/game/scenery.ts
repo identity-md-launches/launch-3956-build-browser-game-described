@@ -184,11 +184,13 @@ function windowShape(): THREE.BufferGeometry {
 interface Peak { mesh: THREE.Mesh; age: number; height: number; used: boolean }
 interface Billow { x: number; y: number; z: number; w: number; h: number; phase: number; age: number; mist: boolean }
 
-export interface Lights { evening: number; cloud: THREE.Color }
+export interface Lights { evening: number; cloud: THREE.Color; /** Seconds of wind for each second: more in the shower. */ wind: number }
 
 export class Scenery {
   readonly group = new THREE.Group();
   readonly wind = { value: 0 };
+  /** The middle of the flock. */
+  readonly flock = new THREE.Vector3();
   private evergreens: Stand;
   private leaves: Stand;
   private houses: Stand;
@@ -381,6 +383,8 @@ export class Scenery {
     this.clouds.count = Math.min(CLOUDS, this.nextCloud) * PUFFS;
   }
 
+  /** Where the painted trees stand. */
+  get trees(): ReadonlyArray<{ x: number; z: number }> { return [...this.evergreens.items, ...this.leaves.items]; }
   get treeCount(): number { return this.evergreens.items.length + this.leaves.items.length; }
 
   clear(): void {
@@ -396,7 +400,7 @@ export class Scenery {
 
   update(dt: number, lights: Lights): void {
     this.clock += dt;
-    this.wind.value += dt;
+    this.wind.value += dt * lights.wind;
     for (const s of [this.evergreens, this.leaves, this.houses, this.patches]) s.update(dt);
     for (const p of this.peaks) {
       if (!p.used || p.age >= 2.6) continue;
@@ -455,6 +459,8 @@ export class Scenery {
   /** A few birds come once there are trees to come to. */
   private fly(): void {
     this.birds.visible = this.treeCount >= 6;
+    const middle = this.clock * 0.09 + 0.48;
+    this.flock.set(-8 + Math.cos(middle) * 45 * 1.3, landHeight(-8, -105) + 26 + Math.sin(middle * 3) * 3, -105 + Math.sin(middle) * 45);
     if (!this.birds.visible) return;
     for (let i = 0; i < 9; i += 1) {
       const a = this.clock * 0.09 + i * 0.12;
