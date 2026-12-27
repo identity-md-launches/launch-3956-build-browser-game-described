@@ -1,7 +1,10 @@
 // The player: walking, looking, the brush in hand, and what the eye rests on.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { InputState, Kit } from '../platform/kit/types';
+import { matte } from './build';
 import { buildBrush, type Wall } from './studio';
+import { flannel, speckle } from './textures';
 import { clamp, ease } from './util';
 
 const RADIUS = 0.27;
@@ -15,6 +18,38 @@ export interface Target {
   /** How wide it is to aim at, and from how far it can be reached, in metres. */
   radius: number;
   reach: number;
+}
+
+/** A rounded limb from one point to another. */
+function limb(from: readonly [number, number, number], to: readonly [number, number, number], radius: number, end = radius): THREE.BufferGeometry {
+  const a = new THREE.Vector3(...from);
+  const b = new THREE.Vector3(...to);
+  const way = b.clone().sub(a);
+  const length = way.length();
+  const turn = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), way.normalize());
+  const middle = a.clone().add(b).multiplyScalar(0.5);
+  const parts = [new THREE.CylinderGeometry(end, radius, length, 14, 1, true), new THREE.SphereGeometry(radius, 14, 10).translate(0, -length / 2, 0), new THREE.SphereGeometry(end, 14, 10).translate(0, length / 2, 0)];
+  return mergeGeometries(parts).applyQuaternion(turn).translate(middle.x, middle.y, middle.z);
+}
+
+/** The painter's own hand: a soft leather glove round the handle, and a flannel cuff. */
+function buildHand(kit: Kit): THREE.Group {
+  const leather = matte(speckle(kit, 451, 40, 256, [0.86, 0.84, 0.8], [1, 1, 1], 0.7), 0xa3703f, 0.62, 0.35);
+  const check = matte(flannel(kit), 0xffffff, 0.95, 1.5);
+  const glove = mergeGeometries([
+    new THREE.SphereGeometry(0.034, 18, 14).scale(0.92, 1.25, 0.8).rotateZ(0.35).translate(0.03, -0.142, 0.004),
+    // Thumb and first finger pinch the handle; the others curl under it.
+    limb([0.036, -0.128, 0.022], [0.02, -0.09, 0.03], 0.0125, 0.0115), limb([0.02, -0.09, 0.03], [-0.004, -0.062, 0.019], 0.0115, 0.0095),
+    limb([0.04, -0.12, 0.004], [0.034, -0.076, 0.012], 0.012, 0.0108), limb([0.034, -0.076, 0.012], [0.007, -0.044, 0.013], 0.0108, 0.009),
+    limb([0.036, -0.12, -0.014], [0.02, -0.082, -0.02], 0.0118, 0.0105), limb([0.02, -0.082, -0.02], [-0.008, -0.07, -0.006], 0.0105, 0.0092),
+    limb([0.03, -0.145, -0.022], [-0.002, -0.114, -0.02], 0.0112, 0.01), limb([-0.002, -0.114, -0.02], [-0.012, -0.106, 0.002], 0.01, 0.0088),
+    limb([0.026, -0.165, -0.018], [0.002, -0.142, -0.016], 0.0102, 0.009), limb([0.002, -0.142, -0.016], [-0.006, -0.136, 0.002], 0.009, 0.008),
+    limb([0.038, -0.165, 0.002], [0.062, -0.225, -0.004], 0.026, 0.0235),
+  ]);
+  const sleeve = mergeGeometries([limb([0.066, -0.236, -0.005], [0.15, -0.5, -0.02], 0.034, 0.05), new THREE.TorusGeometry(0.032, 0.0065, 8, 24).rotateX(Math.PI / 2).rotateZ(0.31).translate(0.063, -0.226, -0.004)]);
+  const group = new THREE.Group();
+  group.add(new THREE.Mesh(glove, leather), new THREE.Mesh(sleeve, check));
+  return group;
 }
 
 export class Painter {
@@ -43,6 +78,7 @@ export class Painter {
       b.group.traverse((o) => { o.castShadow = false; });
       this.hands.add(b.group);
     });
+    this.hands.add(buildHand(kit));
     this.hands.scale.setScalar(0.82);
     camera.add(this.hands);
     camera.rotation.order = 'YXZ';

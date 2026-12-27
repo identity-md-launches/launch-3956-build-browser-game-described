@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Surface } from './textures';
+import { smooth } from './util';
 
 export type Grain = 'x' | 'y' | 'z';
 
@@ -11,8 +12,8 @@ export function matte(s: Surface, color: THREE.ColorRepresentation, roughness: n
 }
 
 /** A block whose texture keeps its size in metres, with the grain along one axis. */
-export function block(w: number, h: number, d: number, grain: Grain, perMetre: number, shift = 0): THREE.BufferGeometry {
-  const g = new THREE.BoxGeometry(w, h, d);
+export function block(w: number, h: number, d: number, grain: Grain, perMetre: number, shift = 0, cuts = 1): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(w, h, d, cuts, 1, cuts);
   const pos = g.attributes.position;
   const nor = g.attributes.normal;
   const uv = g.attributes.uv;
@@ -28,14 +29,26 @@ export function block(w: number, h: number, d: number, grain: Grain, perMetre: n
 }
 
 /** A round log lying along x or z, or standing along y. */
-export function log(radius: number, length: number, axis: Grain, shift = 0, sides = 12): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(radius, radius, length, sides, 1);
+export function log(radius: number, length: number, axis: Grain, shift = 0, sides = 12, cuts = 1): THREE.BufferGeometry {
+  const g = new THREE.CylinderGeometry(radius, radius, length, sides, cuts);
   const uv = g.attributes.uv;
   for (let i = 0; i < uv.count; i += 1) uv.setXY(i, uv.getX(i) * 0.7 + shift, uv.getY(i) * length * 0.45 + shift * 2.3);
   if (axis === 'x') g.rotateZ(Math.PI / 2);
   if (axis === 'z') g.rotateX(Math.PI / 2);
   return g;
 }
+
+/** Darkens a log of a wall where it lies against the logs above and below it. */
+export function grooved(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const n = g.attributes.normal;
+  const c = new Float32Array(n.count * 3);
+  for (let i = 0; i < n.count; i += 1) c.fill(1 - 0.72 * smooth(0.45, 0.9, Math.abs(n.getY(i))), i * 3, i * 3 + 3);
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  return g;
+}
+
+/** How much of the room's light reaches a point, 0 to 1, given where it is and how far its surface faces up. */
+export type Shade = (x: number, y: number, z: number, up: number) => number;
 
 /** Gathers shapes by material, then makes one mesh of each. */
 export class Batch {
@@ -50,14 +63,30 @@ export class Batch {
     return this;
   }
 
-  into(parent: THREE.Object3D, cast = true, receive = true): void {
-    for (const [material, list] of this.shapes) {
+  /** With a shade, every shape is also a little lighter or darker than its neighbours, and dark where light would not reach. */
+  into(parent: THREE.Object3D, cast = true, receive = true, shade?: Shade): void {
+    for (const [plain, list] of this.shapes) {
+      let material = plain;
+      if (shade) {
+        material = plain.clone();
+        material.vertexColors = true;
+        list.forEach((g, k) => this.shadeShape(g, 0.9 + ((k * 7919) % 97) / 97 * 0.2, shade));
+      }
       const mesh = new THREE.Mesh(mergeGeometries(list), material);
       mesh.castShadow = cast;
       mesh.receiveShadow = receive;
       parent.add(mesh);
     }
     this.shapes.clear();
+  }
+
+  private shadeShape(g: THREE.BufferGeometry, tone: number, shade: Shade): void {
+    const p = g.attributes.position;
+    const n = g.attributes.normal;
+    const had = g.getAttribute('color');
+    const c = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i += 1) c.fill(tone * (had ? had.getX(i) : 1) * shade(p.getX(i), p.getY(i), p.getZ(i), n.getY(i)), i * 3, i * 3 + 3);
+    g.setAttribute('color', new THREE.BufferAttribute(c, 3));
   }
 }
 

@@ -65,7 +65,7 @@ function deerParts(antlers: boolean): { body: THREE.BufferGeometry; neck: THREE.
       neck.push(tinted(new THREE.CylinderGeometry(0.005, 0.01, 0.2, 6).rotateZ(s * 0.35), 0xcdb893, s * 0.15, 0.86, 0.16));
     }
   }
-  return { body: mergeGeometries(body), neck: mergeGeometries(neck) };
+  return { body: mergeGeometries(body), neck: mergeGeometries(neck).scale(1.16, 0.8, 1.02) };
 }
 
 function swanShape(): THREE.BufferGeometry {

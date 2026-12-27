@@ -15,14 +15,17 @@ const turnTo = (from: number, to: number, rate: number, dt: number): number => {
 
 export interface Bob {
   head: THREE.Vector3;
-  /** Turn to the painter for a while, as when speaking. */
+  /** Turn to the painter and talk for a while. */
   attend(seconds: number): void;
+  /** Lift the brush in a wave. */
+  wave(): void;
   tint(color: THREE.Color): void;
   update(dt: number, clock: number, eye: THREE.Vector3): void;
 }
 
 export function buildBob(kit: Kit, scene: THREE.Scene): Bob {
   const weave = cloth(kit, 30, 0.22);
+  for (const t of [weave.map, weave.bump]) t.repeat.set(3, 3);
   const shirt = matte(weave, 0x8fb4d6, 0.9, 2);
   const denim = matte(weave, 0x3d5277, 0.92, 2.5);
   const skin = matte(speckle(kit, 101, 28, 128, [0.9, 0.86, 0.84], [1, 1, 1], 0.6), 0xe3ab86, 0.65, 0.5);
@@ -83,8 +86,9 @@ export function buildBob(kit: Kit, scene: THREE.Scene): Bob {
     const a = ((i - 5) / 5) * 1.45;
     beard.push(roughen(new THREE.SphereGeometry(0.036, 10, 8), 0.05, i + 60).translate(Math.sin(a) * 0.088, -0.068 - Math.cos(a) * 0.026, Math.cos(a) * 0.075 + 0.012));
   }
-  for (const s of [-1, 1]) beard.push(new THREE.CapsuleGeometry(0.0125, 0.034, 4, 8).rotateZ(Math.PI / 2 + s * 0.32).translate(s * 0.024, -0.034, 0.112));
-  put(head, mergeGeometries(beard.map((g) => g.toNonIndexed())), hair, 0, 0, 0);
+  const jaw = put(head, mergeGeometries(beard.map((g) => g.toNonIndexed())), hair, 0, 0, 0);
+  put(head, mergeGeometries([-1, 1].map((s) => new THREE.CapsuleGeometry(0.0125, 0.034, 4, 8).rotateZ(Math.PI / 2 + s * 0.32).translate(s * 0.024, -0.034, 0.112).toNonIndexed())), hair, 0, 0, 0);
+  const mouth = put(head, new THREE.SphereGeometry(0.018, 14, 10).scale(1.25, 1, 0.5), matte(speckle(kit, 106, 8, 64, [0.8, 0.8, 0.8], [1, 1, 1]), 0x5a1f1a, 0.6, 0.2), 0, -0.052, 0.1);
 
   // Arms: shoulder, elbow, hand.
   const arm = (side: number) => {
@@ -116,11 +120,14 @@ export function buildBob(kit: Kit, scene: THREE.Scene): Bob {
   const toCanvas = Math.atan2(BOB_CANVAS.x - BOB_AT.x, BOB_CANVAS.z - BOB_AT.z);
   body.rotation.y = toCanvas;
   let attending = 0;
+  let waving = 0;
+  let speaking = 0;
   let headTurn = 0;
   let nod = 0;
   const bob: Bob = {
     head: new THREE.Vector3(BOB_AT.x, 1.62, BOB_AT.z),
     attend(seconds) { attending = Math.max(attending, seconds); },
+    wave() { waving = 1.9; },
     tint(color) { brush.tip.color.copy(color); },
     update(dt, clock, eye) {
       attending = Math.max(0, attending - dt);
@@ -138,6 +145,19 @@ export function buildBob(kit: Kit, scene: THREE.Scene): Bob {
       const tap = Math.sin(clock * 6.5) * 0.09 * working;
       right.upper.rotation.set(ease(right.upper.rotation.x, -0.95 - working * 0.45 + tap, 6, dt), 0, ease(right.upper.rotation.z, -0.2 + Math.sin(clock * 0.8) * 0.16 * working, 6, dt));
       right.lower.rotation.x = ease(right.lower.rotation.x, -1.0 + working * 0.4 + tap, 6, dt);
+      waving = Math.max(0, waving - dt);
+      if (waving > 0) {
+        const up = smooth(0, 0.3, waving) * smooth(1.9, 1.55, waving);
+        right.upper.rotation.x = ease(right.upper.rotation.x, -0.95 - up * 1.35, 9, dt);
+        right.lower.rotation.x = ease(right.lower.rotation.x, -1 - up * 0.5, 9, dt);
+        right.upper.rotation.z = ease(right.upper.rotation.z, -0.2 - up * (0.75 + Math.sin(clock * 9) * 0.26), 12, dt);
+      }
+      // Words: a few quick syllables, then a breath.
+      const word = attending > 0.7 ? Math.max(0, Math.sin(clock * 11) * 0.6 + Math.sin(clock * 17.3) * 0.5) * smooth(-0.75, -0.3, Math.sin(clock * 2.3)) : 0;
+      speaking = ease(speaking, word, 22, dt);
+      jaw.position.y = -speaking * 0.009;
+      mouth.scale.y = 0.25 + speaking * 0.75;
+      mouth.position.y = -0.05 - speaking * 0.005;
       left.upper.rotation.x = -0.35 + Math.sin(clock * 0.9) * 0.02;
       const blink = clock % 4.1 < 0.12 ? 0.1 : 0.8;
       for (const e of eyes) e.scale.y = blink;

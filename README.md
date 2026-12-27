@@ -1,4 +1,34 @@
-# Tokies game template
+# Happy Little Trees
+
+A calm browser game: spend a five-minute day painting beside Bob Ross in a log cabin. Whatever you paint grows in the
+valley outside the window. It plays on keyboard and mouse, touch and controller. [DESIGN.md](DESIGN.md) records the
+design, the checks that were run and what was not checked.
+
+Install the exact locked packages:
+
+```bash
+npm ci
+```
+
+Preview the built game in `dist/`, without rebuilding it. The command prints the address to open:
+
+```bash
+npx vite preview
+```
+
+Rebuild `dist/` from the source:
+
+```bash
+npm run build
+```
+
+A rebuild empties `dist/`. That removes the page title, description, favicon and share tags from `dist/index.html`, along with
+`dist/favicon.svg` and `dist/og.jpg`, because they were added after the build and `index.html` is protected. To put them
+back, restore the two files from git and copy those tags across, keeping the new script name.
+
+The game's source is in `src/game`. The rest of this file describes the template it is built on.
+
+## Tokies game template
 
 A Vite + Three.js starting point for the browser games that launch on Tokies.
 A game built on it runs in a sandboxed frame with no network, generates everything
@@ -10,7 +40,7 @@ creator described) and with that how long a run is, how it ends and what it is s
 
 The sample game is Lamplight: a lamplighter crossing a fogbound ruin at night.
 
-## Run it
+### Run it
 
 ```bash
 npm install
@@ -28,7 +58,7 @@ npm run build
 stops, naming the file, the line and the reason, if the publisher would refuse the source.
 `npm run check` runs that reading alone. It takes a few seconds and uses no network.
 
-## How it is split
+### How it is split
 
 - `src/platform/kit` is the platform kit. It owns the renderer, the frame loop, all
   input, the title, pause, settings, controls and end screens, the audio output and
@@ -44,7 +74,7 @@ stops, naming the file, the line and the reason, if the publisher would refuse t
   with every place items touch marked `ITEMS`, for a later items job to read. To run
   it, copy the three over `src/game`.
 
-## Rules for anyone building on this
+### Rules for anyone building on this
 
 Read [TEMPLATE_RULES.md](TEMPLATE_RULES.md) first. In short:
 

@@ -1,7 +1,8 @@
 // The log cabin: walls, window, deck, hearth, the easel and the paint table.
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
-import { Batch, block, log, matte, roughen } from './build';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { Batch, block, grooved, log, matte, roughen } from './build';
 import { PIGMENTS } from './pigments';
 import { cloth, flame, glow, rug, speckle, stone, wood } from './textures';
 import { backOut, ease, lerp, makeRng } from './util';
@@ -21,6 +22,21 @@ export const BOB_AT = new THREE.Vector3(-2.85, 0, -1.9);
 export const BOB_CANVAS = new THREE.Vector3(-3.62, 1.5, -2.6);
 const EAVE = 2.7;
 const RIDGE = 4.4;
+
+/** Corners, and places close to the floor and the roof, get less of the light that fills the room. */
+function roomShade(x: number, y: number, z: number, up: number): number {
+  const side = 4.5 - Math.abs(x);
+  const end = 3.5 - Math.abs(z);
+  if (side < -0.2 || end < -0.2 || y < -0.05) return 1;
+  const toRoof = RIDGE - (RIDGE - EAVE) * (Math.abs(x) / 4.6) - y;
+  if (toRoof < 0.02) return 0.88;
+  const wall = Math.max(0, Math.min(side, end));
+  let k = 1 - 0.34 * Math.exp(-Math.max(0, side, end) / 0.45);
+  if (y < 0.02 && up > 0.5) k *= 1 - 0.5 * Math.exp(-wall / 0.32);
+  else k *= 1 - 0.36 * Math.exp(-Math.max(0, y) / 0.2);
+  if (wall < 0.3) k *= 1 - 0.34 * Math.exp(-toRoof / 0.3);
+  return k;
+}
 
 export interface Studio {
   walls: Wall[];
@@ -59,7 +75,7 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, painted: THREE.Texture
   const rand = makeRng(88);
   const batch = new Batch();
   const logs = matte(wood(kit, 3, 0, 1.0), 0xf6e2c6, 0.82, 3);
-  const boards = matte(wood(kit, 8, 5, 0.95), 0xefd9b8, 0.62, 2);
+  const boards = matte(wood(kit, 8, 5, 0.95), 0xefd9b8, 0.66, 0.9);
   const trim = matte(wood(kit, 12, 0, 1.05), 0xd8b48e, 0.6, 2);
   const pale = matte(wood(kit, 15, 0, 1.2), 0xfbeedb, 0.7, 1.5);
   const rock = matte(stone(kit), 0xc9bfb4, 0.95, 6);
@@ -70,7 +86,7 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, painted: THREE.Texture
   const shifts = () => rand() * 3;
 
   // ---- floor, walls and roof -----------------------------------------------
-  batch.add(boards, block(9.3, 0.2, 7.3, 'z', 0.6), 0, -0.1, 0);
+  batch.add(boards, block(9.3, 0.2, 7.3, 'z', 0.6, 0, 16), 0, -0.1, 0);
   const wallX = (z: number, holes: Hole[]) => {
     for (let y = 0.12; y < RIDGE - 0.15; y += 0.27) {
       const half = y < EAVE ? 4.72 : 4.6 * (1 - (y - EAVE) / (RIDGE - EAVE));
@@ -78,7 +94,7 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, painted: THREE.Texture
       const cuts = holes.filter((h) => y > h.y0 && y < h.y1).sort((a, b) => a.x0 - b.x0);
       for (const cut of [...cuts, { x0: half, x1: half, y0: 0, y1: 0 }]) {
         const length = cut.x0 - from;
-        if (length > 0.05) batch.add(logs, log(0.17, length, 'x', shifts()), from + length / 2, y, z);
+        if (length > 0.05) batch.add(logs, grooved(log(0.17, length, 'x', shifts(), 12, Math.ceil(length / 1.5))), from + length / 2, y, z);
         from = cut.x1;
       }
     }
@@ -87,7 +103,7 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, painted: THREE.Texture
   const door = DOOR;
   wallX(-3.62, [pane, door]);
   wallX(3.62, []);
-  for (const x of [-4.62, 4.62]) for (let y = 0.12; y < EAVE + 0.05; y += 0.27) batch.add(logs, log(0.17, 7.5, 'z', shifts()), x, y, 0);
+  for (const x of [-4.62, 4.62]) for (let y = 0.12; y < EAVE + 0.05; y += 0.27) batch.add(logs, grooved(log(0.17, 7.5, 'z', shifts(), 12, 6)), x, y, 0);
   // Boards behind the logs, so that no light gets between them.
   for (const x of [-4.64, 4.64]) batch.add(trim, block(0.12, 3.1, 7.4, 'z', 1), x, 1.22, 0);
   for (const z of [-3.7, 3.6]) {
@@ -142,7 +158,7 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, painted: THREE.Texture
     .add(rock, block(0.22, 1, 0.94, 'y', 0.95), 4.4, 0.5, 0.65)
     .add(rock, block(0.65, 0.09, 2.1, 'z', 0.95, 0.2), 3.48, 0.035, 0.65);
   // The peg the day's picture goes on.
-  batch.add(iron, new THREE.CylinderGeometry(0.014, 0.014, 0.1, 10).rotateZ(Math.PI / 2 - 0.3), HOOK.x + 0.01, HOOK.y + 0.3, HOOK.z);
+  batch.add(iron, new THREE.CylinderGeometry(0.014, 0.014, 0.1, 10).rotateZ(Math.PI / 2 - 0.3), HOOK.x + 0.03, HOOK.y + 0.3, HOOK.z);
   batch.add(trim, block(0.34, 0.13, 2.2, 'z', 1), 3.66, 1.42, 0.65);
   for (const [x, z, t] of [[3.98, 0.55, 0.2], [4.05, 0.78, -0.3], [3.95, 0.68, 1.3]] as Array<[number, number, number]>) batch.add(logs, log(0.06, 0.5, 'z', shifts()).rotateX(0.1), x, 0.16 + Math.abs(t) * 0.08, z, t);
   for (const [z, h] of [[-0.12, 0.2], [0.02, 0.13], [1.44, 0.17]] as Array<[number, number]>) batch.add(matteOf(glaze, 0xf0e4c8, 0.5), new THREE.CylinderGeometry(0.035, 0.038, h, 12), 3.62, 1.49 + h / 2, z);
@@ -201,7 +217,7 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, painted: THREE.Texture
   easel(EASEL, facing);
   const bobTurn = Math.atan2(BOB_AT.x - BOB_CANVAS.x, BOB_AT.z - BOB_CANVAS.z);
   easel(BOB_CANVAS, bobTurn);
-  batch.into(scene);
+  batch.into(scene, true, true, roomShade);
 
   const linen = cloth(kit, 96, 0.12);
   const canvasMaterial = (map: THREE.Texture) => new THREE.MeshStandardMaterial({ map, color: 0xdedad2, bumpMap: linen.bump, bumpScale: 0.18, roughness: 0.72 });
@@ -222,7 +238,8 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, painted: THREE.Texture
   picture.add(canvas, stretcher, frame);
   scene.add(picture);
   const easelPose: Pose = { position: EASEL.clone(), quaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.12, facing, 0, 'YXZ')) };
-  const hookPose: Pose = { position: HOOK.clone(), quaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -Math.PI / 2, 0)) };
+  // A little off the stone, so that the peg stays behind the canvas.
+  const hookPose: Pose = { position: HOOK.clone().setX(HOOK.x - 0.05), quaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -Math.PI / 2, 0)) };
 
   const bobCanvas = new THREE.Mesh(new THREE.PlaneGeometry(1.05, 0.7), canvasMaterial(bobPainted));
   bobCanvas.position.copy(BOB_CANVAS).add(new THREE.Vector3(Math.sin(bobTurn) * 0.03, 0, Math.cos(bobTurn) * 0.03));
@@ -233,6 +250,29 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, painted: THREE.Texture
   bobBack.rotation.copy(bobCanvas.rotation);
   bobBack.castShadow = true;
   scene.add(bobBack);
+
+  // The dark under everything that stands on the floor. Lamplight and sky light come from all round, and only the sun casts.
+  const dark: THREE.BufferGeometry[] = [];
+  const under = (x: number, z: number, w: number, d: number, turn = 0) => dark.push(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).rotateY(turn).translate(x, 0.006 + dark.length * 0.0003, z));
+  under(table.x, table.z, 2, 1.35);
+  for (const x of [-0.58, 0.58]) for (const z of [-0.27, 0.27]) under(table.x + x, table.z + z, 0.34, 0.34);
+  under(EASEL.x + 0.12, EASEL.z - 0.2, 1.5, 1.25, facing);
+  under(BOB_CANVAS.x - 0.1, BOB_CANVAS.z - 0.1, 1.4, 1.2, bobTurn);
+  under(BOB_AT.x, BOB_AT.z, 0.95, 0.85);
+  under(BOB_AT.x, BOB_AT.z, 0.55, 0.5);
+  under(-3.15, 2.5, 1.9, 1.8, -0.45);
+  under(1.9, 3.2, 2.9, 1);
+  under(3.6, 0.65, 1.6, 3.1);
+  under(4, 2.27, 0.95, 0.8);
+  under(-4.05, 1.75, 0.7, 0.7);
+  under(-4.1, 0.4, 0.75, 0.75);
+  under(2.42, -3.1, 0.6, 0.6);
+  under(-0.4, 1.35, 3.3, 3.3);
+  under(5.6, -4.35, 1.7, 0.75);
+  under(3.98, -4.36, 0.35, 1.4);
+  const contact = new THREE.Mesh(mergeGeometries(dark), new THREE.MeshBasicMaterial({ map: glow(kit, 0.9), color: 0x1c0e05, transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
+  contact.renderOrder = 1;
+  scene.add(contact);
 
   // ---- the paint table -----------------------------------------------------
   const board = new THREE.Group();
@@ -269,10 +309,10 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, painted: THREE.Texture
 
   // The water jar, and four mugs with a brush in each.
   const jar = new THREE.Vector3(table.x + 0.53, table.y + 0.12, table.z - 0.1);
-  const glass = new THREE.MeshStandardMaterial({ map: glaze.map, bumpMap: glaze.bump, color: 0xdfeef0, transparent: true, opacity: 0.28, roughness: 0.08, envMapIntensity: 2.5, depthWrite: false, side: THREE.DoubleSide });
+  const glass = new THREE.MeshStandardMaterial({ map: glaze.map, bumpMap: glaze.bump, color: 0xdfeef0, transparent: true, opacity: 0.28, roughness: 0.26, envMapIntensity: 2.2, depthWrite: false, side: THREE.DoubleSide });
   const jarWall = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.085, 0.24, 24, 1, true), glass);
   jarWall.position.copy(jar);
-  const waterMaterial = new THREE.MeshStandardMaterial({ map: glaze.map, bumpMap: glaze.bump, color: 0x9ec6d2, roughness: 0.08, transparent: true, opacity: 0.82 });
+  const waterMaterial = new THREE.MeshStandardMaterial({ map: glaze.map, bumpMap: glaze.bump, color: 0x9ec6d2, roughness: 0.34, transparent: true, opacity: 0.82 });
   const waterBody = new THREE.Mesh(new THREE.CylinderGeometry(0.086, 0.079, 0.17, 24), waterMaterial);
   waterBody.position.copy(jar).setY(jar.y - 0.03);
   scene.add(waterBody, jarWall);
@@ -325,9 +365,18 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, painted: THREE.Texture
   embers.scale.set(1.5, 1.1, 1);
   scene.add(embers);
 
+  // Candles on the mantel, lit as the light goes.
+  const candles = [[-0.12, 0.2], [0.02, 0.13], [1.44, 0.17]].map(([z, h]) => {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: flameMap, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
+    s.center.set(0.5, 0.05);
+    s.position.set(3.62, 1.485 + h, z);
+    scene.add(s);
+    return s;
+  });
+
   // Daylight that has bounced about the room.
   const bounce = new THREE.PointLight(0xffe6c4, 5, 14, 1.2);
-  bounce.position.set(-0.6, 2.35, 0.9);
+  bounce.position.set(-0.6, 1.55, 0.2);
   scene.add(bounce);
 
   let burning = 1;
@@ -370,6 +419,12 @@ export function buildStudio(kit: Kit, scene: THREE.Scene, painted: THREE.Texture
         const lick = 0.75 + Math.sin(clock * (7 + i) + i * 2) * 0.16 + Math.sin(clock * 15.3 + i * 5) * 0.1;
         s.scale.set((0.17 + burning * 0.1) * (0.9 + lick * 0.2), (0.16 + burning * 0.42) * lick, 1);
         s.material.color.setScalar(0.5 + burning * 0.75);
+      });
+      candles.forEach((s, i) => {
+        s.material.opacity = Math.min(1, evening * 1.6);
+        s.visible = evening > 0.02;
+        s.material.color.setScalar(1.5);
+        s.scale.set(0.035 + Math.sin(clock * 11 + i * 3) * 0.002, 0.085 + Math.sin(clock * 8.3 + i * 2) * 0.008, 1);
       });
       const flicker = 0.9 + Math.sin(clock * 9.1) * 0.05 + Math.sin(clock * 23) * 0.05;
       fireLight.intensity = (1.6 + burning * 6) * flicker * lerp(0.75, 1.15, evening);

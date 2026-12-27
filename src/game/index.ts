@@ -10,7 +10,7 @@
 // of the water the brush was rinsed in; their petals are a new paint. And what
 // is painted brings visitors, who go into the picture once they have been met.
 //
-// This file is the day itself. weather.ts and valley.ts are its hours, garden.ts
+// This file is the day itself. weather.ts, valley.ts and daylight.ts are its hours, garden.ts
 // the window box, visitors.ts who comes, aims.ts the day's small aims. land.ts ties the canvas to the valley, valley.ts
 // is the ground and the sky, scenery.ts what has been painted into it,
 // painting.ts the strokes, studio.ts the cabin, characters.ts Bob and the
@@ -25,6 +25,7 @@ import { AIMS } from './aims';
 import { createSound } from './audio';
 import { matte, roughen } from './build';
 import { buildBob, buildSquirrel } from './characters';
+import { buildDaylight } from './daylight';
 import { buildGarden } from './garden';
 import { DRY, EARLY, FIRST_BLOOM, FREE_TIME, HANGING, HOURS_SAY, Muse, Voice, WANTS_ACORN, WELCOME, emptyTally, type Tally } from './ideas';
 import { horizonAt, onCanvas } from './land';
@@ -35,7 +36,7 @@ import { PAINT_H, PAINT_W, Painting, strokeOn, underpaint, type Guest, type Kind
 import { Particles } from './particles';
 import { BrushPaint, PIGMENTS, isLeafy, type Pigment } from './pigments';
 import { Scenery } from './scenery';
-import { ACORN_SPOTS, ACORN_TREES, CANVAS_H, CANVAS_W, HEARTH, HOOK, SILL, WELLS, buildStudio } from './studio';
+import { ACORN_SPOTS, ACORN_TREES, BOB_AT, CANVAS_H, CANVAS_W, HEARTH, HOOK, SILL, WELLS, buildStudio } from './studio';
 import { context, finish, glow, speckle } from './textures';
 import { clamp, clamp01, ease, lerp, makeRng, smooth } from './util';
 import { buildValley } from './valley';
@@ -49,6 +50,8 @@ const HANG = 7.5;
 const REST_FROM = 0.8;
 /** How much faster the last light goes once the day has been called. */
 const REST_PACE = 5;
+/** The title screen waits in the good light late in the afternoon. */
+const TITLE_HOUR = 0.8;
 const DABS_A_DIP = 14;
 const KINDS: readonly Kind[] = ['tree', 'cloud', 'mountain', 'cabin'];
 const BRUSH_NAMES: Record<Kind, string> = { tree: 'Tree brush', cloud: 'Cloud brush', mountain: 'Mountain knife', cabin: 'Cabin brush' };
@@ -94,7 +97,6 @@ function pictureName(t: Tally): string {
   if (t.cabins) return 'Somebody Is Home';
   return t.trees > 1 ? 'A Few Good Friends' : 'The First Tree';
 }
-const many = (n: number, one: string, more = `${one}s`): string => `${n} ${n === 1 ? one : more}`;
 
 function setup(kit: Kit): Game {
   const scene = new THREE.Scene();
@@ -112,6 +114,7 @@ function setup(kit: Kit): Game {
   const bobCanvas = kit.canvas2d(PAINT_W / 2, PAINT_H / 2);
   const bobTexture = finish(bobCanvas, true, false);
   const studio = buildStudio(kit, scene, painting.texture, bobTexture);
+  const daylight = buildDaylight(kit, scene);
   const bob = buildBob(kit, scene);
   const squirrel = buildSquirrel(kit, scene);
   const painter = new Painter(kit, camera, studio.walls);
@@ -198,6 +201,8 @@ function setup(kit: Kit): Game {
   let hold = 0;
   let resting = false;
   let hanging = 0;
+  /** The knock the easel takes from a dab, falling to 0. */
+  let knock = 0;
   let bobStroke = 0;
   let overlayShow = 1;
   /** How often each brush has been told what it does. After a few dabs the canvas is left clear. */
@@ -206,7 +211,15 @@ function setup(kit: Kit): Game {
   const from = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
   const viewSize = new THREE.Vector2();
 
+  /** Which side of the painter something is on, 0 left to 1 right. */
+  const side = (at: { x: number; z: number }): number => {
+    const dx = at.x - painter.position.x;
+    const dz = at.z - painter.position.z;
+    return 0.5 + (0.5 * (dx * Math.cos(painter.yaw) - dz * Math.sin(painter.yaw))) / Math.max(0.6, Math.hypot(dx, dz));
+  };
+
   const voice = new Voice((text, seconds) => {
+    sound.play('speak', side(BOB_AT));
     kit.hud.say(`Bob: ${text}`, seconds);
     bob.attend(Math.min(5, seconds));
   });
@@ -271,7 +284,11 @@ function setup(kit: Kit): Game {
     if (paint.load < 0.03) paint.load = 0;
     score += POINTS[what];
     sound.play(what === 'cloud' ? 'cloud' : what === 'mountain' ? 'knife' : 'dab');
-    sound.bloom(u, what === 'mountain' || what === 'cabin');
+    sound.bloom(clamp01(side(placed)), what === 'mountain' || what === 'cabin');
+    // Flecks of wet paint off the canvas.
+    knock = kit.reducedMotion ? 0 : 1;
+    const wet = studio.canvas.localToWorld(gazeAt.set((u - 0.5) * CANVAS_W, (v - 0.5) * CANVAS_H, 0.015));
+    particles.burst(wet.x, wet.y - 0.02, wet.z, 9, 0.07, 0.008, 0.45, bright(paint.color), 0.9);
     if (what !== 'mountain') particles.burst(placed.x, placed.y + placed.size * 0.3, placed.z, 22, placed.size * 0.7, clamp(-placed.z * 0.006, 0.12, 1.6), 1.6, GOLD, 1.4);
     else particles.burst(placed.x, placed.y + placed.size * 0.6, placed.z + 30, 26, placed.size * 0.6, 2.4, 2.2, GOLD, 1.1);
     if (ideaRest <= 0) voice.painted(what);
@@ -321,7 +338,7 @@ function setup(kit: Kit): Game {
     tally.found += 1;
     tally.carried += 1;
     score += 5;
-    sound.play('gather');
+    sound.play('gather', side(a.group.position));
   };
 
   const dip = (from: Pigment, at: THREE.Vector3) => {
@@ -405,17 +422,18 @@ function setup(kit: Kit): Game {
       score += 25;
       squirrel.feed();
       gifts.push(0);
-      sound.play('nibble');
+      sound.play('nibble', side(SILL));
       particles.burst(SILL.x, SILL.y + 0.2, SILL.z, 16, 0.18, 0.02, 0.8, GOLD, 1.2);
     } else if (t.id === 'bob') {
-      sound.play('hello');
+      sound.play('hello', side(BOB_AT));
+      bob.wave();
       voice.hello();
     } else if (t.id === 'fire') {
       if (fire > 0.85) return;
       fire = 1;
       tally.logs += 1;
       score += 10;
-      sound.play('log');
+      sound.play('log', side(HEARTH));
       particles.burst(3.9, 0.3, 0.65, 40, 0.5, 0.03, 1.4, EMBER, 3);
     } else if (t.id === 'acorn') gather(t.index);
   };
@@ -453,7 +471,7 @@ function setup(kit: Kit): Game {
     painting.addGuest(guest);
     tally.seen = visitors.met;
     score += 50;
-    sound.play('meet');
+    sound.play('meet', side(who.at));
     const far = who.at.distanceTo(camera.position);
     particles.burst(who.at.x, who.at.y, who.at.z, 26, who.radius * 1.3, clamp(far * 0.0055, 0.03, 0.7), 1.6, GOLD, 1.4);
     if (tally.seen > 1) voice.soon(who.met);
@@ -476,7 +494,7 @@ function setup(kit: Kit): Game {
         const second = (a.drop - 0.55) / 0.45;
         a.group.position.y = spot.y + 0.04 + (k < 1 ? (1 - k * k) * 3.2 : Math.sin(clamp01(second) * Math.PI) * 0.2);
         a.group.rotation.x = 1.1 + (1 - a.drop) * 9;
-        if (was < 0.55 && a.drop >= 0.55 && painter.position.distanceTo(spot) < 8) sound.play('fall');
+        if (was < 0.55 && a.drop >= 0.55 && painter.position.distanceTo(spot) < 8) sound.play('fall', side(spot));
       } else if (Math.hypot(spot.x - painter.position.x, spot.z - painter.position.z) < 0.55) gather(i);
     });
 
@@ -507,7 +525,7 @@ function setup(kit: Kit): Game {
       const at = garden.beds[index].at;
       tally.bloomed += 1;
       score += 30;
-      sound.play('open');
+      sound.play('open', side(at));
       particles.burst(at.x, at.y + 0.15, at.z, 34, 0.35, 0.026, 1.5, GOLD, 1.4);
       if (tally.bloomed === 1) voice.soon(FIRST_BLOOM);
     }
@@ -517,7 +535,7 @@ function setup(kit: Kit): Game {
 
     const blooming = garden.beds.find((b) => b.stage === 'bloom');
     const came = visitors.invite({ trees: tally.trees, clouds: tally.clouds, mountains: tally.mountains, cabins: tally.cabins, blooms: tally.bloomed }, scenery.trees, blooming ? blooming.at : null);
-    if (came) voice.soon(came.comes);
+    if (came) { voice.soon(came.comes); sound.play(came.id, side(came.at)); }
     tally.guest = visitors.waiting?.name ?? '';
   };
 
@@ -536,6 +554,8 @@ function setup(kit: Kit): Game {
     valley.update(dt, atDay, weather);
     kit.renderer.getDrawingBufferSize(viewSize);
     skies.update(dt, weather, valley.low, viewSize.y);
+    daylight.update(dt, atDay, weather, camera.position, valley.sunDirection, valley.sunlight, valley.low);
+    scenery.shadows(valley.sunDirection);
     drip(dt);
     scenery.update(dt, { evening: valley.lamps, cloud: valley.cloud, wind: 1 + weather.gloom * 0.9 });
     visitors.update(dt, camera.position, scenery.flock);
@@ -590,10 +610,10 @@ function setup(kit: Kit): Game {
         : 'You watched the light cross the valley, and the bare canvas hangs over the hearth. That counts too.',
       results: [
         { label: 'Aims met', value: `${aimsMet()} of ${AIMS.length}` },
-        { label: 'Land', value: `${many(tally.trees, 'tree')}, ${many(tally.cabins, 'cabin')}` },
-        { label: 'Sky', value: `${many(tally.mountains, 'peak')}, ${many(tally.clouds, 'cloud')}` },
-        { label: 'Colours mixed', value: tally.petals ? `${tally.mixed}, and ${tally.petals} grown` : String(tally.mixed) },
-        { label: 'Garden', value: `${many(tally.fed, 'acorn')}, ${many(tally.bloomed, 'flower')}` },
+        { label: 'Trees, cabins', value: `${tally.trees}, ${tally.cabins}` },
+        { label: 'Peaks, clouds', value: `${tally.mountains}, ${tally.clouds}` },
+        { label: 'Colours mixed', value: String(tally.mixed + tally.petals) },
+        { label: 'Flowers grown', value: String(tally.bloomed) },
         { label: 'Visitors met', value: `${tally.seen} of ${visitors.all.length}` },
       ],
     });
@@ -659,7 +679,12 @@ function setup(kit: Kit): Game {
       kit.hud.crosshair(false);
       kit.hud.meter('paint', '', null);
     }
+    const before = hanging;
     hanging = Math.min(HANG, hanging + dt);
+    if (before < 2.8 && hanging >= 2.8) {
+      sound.play('hung', side(HOOK));
+      particles.burst(HOOK.x - 0.12, HOOK.y - 0.3, HOOK.z, 46, 1.1, 0.02, 2.2, GOLD, 1.3);
+    }
     carryPicture((hanging - 0.5) / 2.3);
     hearthView(kit.reducedMotion ? 1 : smooth(0, 2.8, hanging));
     if (hanging >= HANG) endDay();
@@ -682,7 +707,13 @@ function setup(kit: Kit): Game {
       aimGlow[i] = Math.max(0, aimGlow[i] - dt * (kit.reducedMotion ? 4 : 0.7));
       if (have <= aimHad[i]) return;
       if (aimHad[i] < aim.need) aimGlow[i] = 1;
-      if (aimHad[i] < aim.need && have >= aim.need) { aimGlow[i] = 1.6; score += 150; sound.play('aim'); voice.soon(aim.say); }
+      if (aimHad[i] < aim.need && have >= aim.need) { aimGlow[i] = 1.6;
+        score += 150;
+        sound.play('aim');
+        voice.soon(aim.say);
+        camera.getWorldDirection(gazeAt).multiplyScalar(1.3).add(camera.position);
+        particles.burst(gazeAt.x, gazeAt.y - 0.25, gazeAt.z, 30, 0.7, 0.012, 1.6, GOLD, 1.3);
+      }
       aimHad[i] = have;
     });
     if (hour < HOURS_SAY.length && day >= HOURS_SAY[hour].at) {
@@ -762,6 +793,7 @@ function setup(kit: Kit): Game {
       painter.show(true);
       painter.see();
       voice.now(WELCOME, 12);
+      bob.wave();
     },
     update(dt: number, input: InputState) {
       const hud = kit.hud;
@@ -788,6 +820,8 @@ function setup(kit: Kit): Game {
       painter.walk(dt, input, ring.visible, zoom);
       painter.see();
       painter.animate(dt, clock, zoom);
+      knock = Math.max(0, knock - dt * 3.2);
+      studio.picture.position.copy(gazeAt.set(0, 0, 1).applyQuaternion(studio.easelPose.quaternion)).multiplyScalar(-0.012 * Math.sin(knock * Math.PI * 3) * knock).add(studio.easelPose.position);
       if (painter.stepped) sound.play(painter.position.z < -3.6 ? 'deck' : 'step');
       tend(dt);
 
@@ -852,7 +886,7 @@ function setup(kit: Kit): Game {
         live(dt, 1);
         hearthView(1);
       } else {
-        live(dt, started ? clamp(day, 0.1, 0.7) : 0.66);
+        live(dt, started ? clamp(day, 0.1, TITLE_HOUR) : TITLE_HOUR);
         titleView();
       }
       clearOverlay(kit.hud.canvas);

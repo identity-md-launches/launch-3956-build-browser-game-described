@@ -41,13 +41,13 @@ function surface(kit: Kit, size: number, paint: (i: number, x: number, y: number
 }
 
 /** Wood with its grain running up the texture, in as many boards as asked (0: one round log). */
-export function wood(kit: Kit, seed: number, boards: number, dark: number): Surface {
+export function wood(kit: Kit, seed: number, boards: number, dark: number, knotted = 3): Surface {
   const size = 512;
   const grain = noiseField(size, 48, 3, 4, seed);
   const broad = noiseField(size, 6, 2, 3, seed + 3);
   const rand = makeRng(seed + 9);
   const tone = Array.from({ length: Math.max(1, boards) }, () => 0.82 + rand() * 0.36);
-  const knots = Array.from({ length: 7 }, () => ({ x: rand() * size, y: rand() * size, r: 5 + rand() * 9 }));
+  const knots = Array.from({ length: knotted }, () => ({ x: rand() * size, y: rand() * size, r: 4 + rand() * 9 }));
   return surface(kit, size, (i, x, y, out) => {
     const across = (x / size) * Math.max(1, boards);
     const board = Math.floor(across);
@@ -62,7 +62,7 @@ export function wood(kit: Kit, seed: number, boards: number, dark: number): Surf
     out[0] = 0.94 * shade;
     out[1] = 0.77 * shade;
     out[2] = 0.55 * shade;
-    out[3] = (0.35 + line * 0.5 - ring * 0.2) * seam;
+    out[3] = (0.35 + line * 0.5 - ring * 0.2) * lerp(0.62, 1, seam);
   });
 }
 
@@ -122,6 +122,26 @@ export function cloth(kit: Kit, threads: number, depth: number): Surface {
     out[1] = shade;
     out[2] = shade;
     out[3] = h;
+  });
+}
+
+/** Brushed flannel in a wide check. */
+export function flannel(kit: Kit): Surface {
+  const size = 256;
+  const noise = noiseField(size, 48, 48, 3, 431);
+  const band = (t: number): number => smooth(0.08, 0.12, t) * (1 - smooth(0.46, 0.5, t));
+  const line = (t: number): number => 1 - smooth(0.012, 0.022, Math.abs(t - 0.75));
+  return surface(kit, size, (i, x, y, out) => {
+    const u = (x / size) * 2 % 1;
+    const v = (y / size) * 2 % 1;
+    const dark = (band(u) + band(v)) * 0.5;
+    const pale = Math.min(1, line(u) + line(v)) * 0.55;
+    const twill = Math.sin((x + y) * 0.78) * 0.5 + 0.5;
+    const shade = 0.82 + (noise[i] - 0.5) * 0.4 + twill * 0.08;
+    out[0] = lerp(lerp(0.7, 0.16, dark), 0.9, pale) * shade;
+    out[1] = lerp(lerp(0.17, 0.09, dark), 0.8, pale) * shade;
+    out[2] = lerp(lerp(0.12, 0.1, dark), 0.6, pale) * shade;
+    out[3] = twill * 0.5 + noise[i] * 0.5;
   });
 }
 

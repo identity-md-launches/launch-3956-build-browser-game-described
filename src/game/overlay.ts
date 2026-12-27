@@ -103,14 +103,20 @@ function drawAims(ctx: CanvasRenderingContext2D, layout: HudLayout, aims: readon
   }
 }
 
+/** Whether anything of ours is on the canvas, so that menus do not clear an empty one every frame. */
+let drawn = false;
+
 export function clearOverlay(canvas: HTMLCanvasElement): void {
+  if (!drawn) return;
+  drawn = false;
   context(canvas).clearRect(0, 0, canvas.width, canvas.height);
 }
 
 export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, s: OverlayState): void {
+  if (s.show <= 0.01) { clearOverlay(canvas); return; }
   const ctx = context(canvas);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  if (s.show <= 0.01) return;
+  drawn = true;
   const free = layout.free;
   const wide = layout.shape === 'wide';
   const margin = layout.shape === 'upright' ? 12 : wide ? 20 : 14;

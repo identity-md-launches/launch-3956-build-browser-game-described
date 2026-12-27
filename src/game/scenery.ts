@@ -189,6 +189,7 @@ export interface Lights { evening: number; cloud: THREE.Color; /** Seconds of wi
 export class Scenery {
   readonly group = new THREE.Group();
   readonly wind = { value: 0 };
+  private cast = { value: new THREE.Vector3(1, 0, 0.5) };
   /** The middle of the flock. */
   readonly flock = new THREE.Vector3();
   private evergreens: Stand;
@@ -230,7 +231,7 @@ export class Scenery {
     const patch = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
     this.patches = new Stand(this.group, TREES * 2 + CABINS, [{
       geometry: patch,
-      material: new THREE.MeshBasicMaterial({ map: glow(kit, 1.2), color: 0x10180c, transparent: true, opacity: 0.62, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -40 }),
+      material: this.shadowMaterial(kit),
     }]);
 
     const walls = matte(wood(kit, 61, 6, 1.15), 0xffffff, 0.85, 2);
@@ -269,6 +270,38 @@ export class Scenery {
     this.birds.frustumCulled = false;
     this.birds.visible = false;
     this.group.add(this.birds);
+  }
+
+  /**
+   * A soft shadow that lies along the slope and points away from the sun, longer as the sun gets lower.
+   * The slope travels in the instance colour, which a shadow has no other use for.
+   */
+  private shadowMaterial(kit: Kit): THREE.MeshBasicMaterial {
+    const material = new THREE.MeshBasicMaterial({ map: glow(kit, 1.1), color: 0x10180c, transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -40 });
+    const cast = this.cast;
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uCast = cast;
+      shader.vertexShader = `uniform vec3 uCast;\n${shader.vertexShader}`.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+  transformed.xz += uCast.xy * max(0.0, dot(transformed.xz, uCast.xy) + 0.1) * uCast.z;
+  transformed.y += dot(transformed.xz, (instanceColor.rg - 0.5) * 4.0);`,
+      );
+      shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', '');
+    };
+    return material;
+  }
+
+  private addShadow(x: number, z: number, lift: number, size: number): void {
+    const sx = (landHeight(x + 1.5, z) - landHeight(x - 1.5, z)) / 3;
+    const sz = (landHeight(x, z + 1.5) - landHeight(x, z - 1.5)) / 3;
+    this.patches.add(x, landHeight(x, z) + lift, z, size, 0, [new THREE.Color(clamp01(sx / 4 + 0.5), clamp01(sz / 4 + 0.5), 1)]);
+  }
+
+  /** Point every shadow in the valley away from the sun. */
+  shadows(sun: THREE.Vector3): void {
+    const flat = Math.max(0.001, Math.hypot(sun.x, sun.z));
+    this.cast.value.set(-sun.x / flat, -sun.z / flat, clamp((flat / Math.max(0.05, sun.y)) * 0.75, 0.2, 2.6));
   }
 
   /** A mountain one unit high whose skyline is the one the painting draws. */
@@ -349,11 +382,11 @@ export class Scenery {
       const stand = isLeafy(p.color) ? this.leaves : this.evergreens;
       const bark = isLeafy(p.color) ? new THREE.Color(1.5, 1.45, 1.4) : new THREE.Color(1, 1, 1);
       stand.add(p.x, p.y - 0.1, p.z, p.size, p.seed, [p.color.clone().multiplyScalar(1.35), bark]);
-      this.patches.add(p.x, p.y + 0.12, p.z, p.size * 0.62, 0, [new THREE.Color(1, 1, 1)]);
+      this.addShadow(p.x, p.z, 0.12, p.size * 0.62);
     } else if (p.kind === 'cabin') {
       const turn = Math.atan2(EYE.x - p.x, EYE.z - p.z) - 0.6;
       this.houses.add(p.x, p.y - 0.25, p.z, p.size, turn, [p.color.clone().multiplyScalar(1.5), new THREE.Color(1, 1, 1)]);
-      this.patches.add(p.x, p.y + 0.14, p.z, p.size * 2.1, 0, [new THREE.Color(1, 1, 1)]);
+      this.addShadow(p.x, p.z, 0.14, p.size * 1.9);
     } else if (p.kind === 'cloud') this.addCloud(p);
     else {
       const peak = this.peaks[this.nextPeak % MOUNTAINS];

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
 import { matte } from './build';
 import { LAKE, lakeEdge, landHeight } from './land';
+import { buildMeadow } from './meadow';
 import { glow, speckle } from './textures';
 import { clamp01, lerp, makeRng, smooth } from './util';
 import type { Weather } from './weather';
@@ -79,6 +80,8 @@ export interface Valley {
   lamps: number;
   /** The colour of the sky low down. */
   low: THREE.Color;
+  /** The sun's colour times its strength just now. */
+  sunlight: THREE.Color;
   update(dt: number, day: number, weather: Weather): void;
 }
 
@@ -118,6 +121,20 @@ export function buildValley(kit: Kit, scene: THREE.Scene, wind: { value: number 
   const turf = speckle(kit, 17, 24, 512, [0.72, 0.76, 0.64], [1.0, 1.0, 0.9], 0.9);
   const turfMaterial = matte(turf, 0xffffff, 0.98, 0.25);
   turfMaterial.vertexColors = true;
+  // The same turf again, thirty paces wide, so that far hills are not one flat green; and the shadows of clouds going over.
+  const clouding = { value: 0 };
+  turfMaterial.onBeforeCompile = (shader) => {
+    shader.uniforms.uWind = wind;
+    shader.uniforms.uClouding = clouding;
+    shader.vertexShader = `varying vec2 vLand;\n${shader.vertexShader}`.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vLand = position.xz;');
+    shader.fragmentShader = `varying vec2 vLand;\nuniform float uWind;\nuniform float uClouding;\n${shader.fragmentShader}`.replace(
+      '#include <map_fragment>',
+      `#include <map_fragment>
+  diffuseColor.rgb *= mix(0.78, 1.14, smoothstep(0.76, 0.98, texture2D(map, vLand * 0.0073).g));
+  float over = texture2D(map, vLand * vec2(0.0011, 0.0017) + vec2(uWind * 0.0011, uWind * 0.0004)).g;
+  diffuseColor.rgb *= 1.0 - uClouding * smoothstep(0.86, 0.94, over);`,
+    );
+  };
   const land = new THREE.Mesh(ground, turfMaterial);
   land.receiveShadow = true;
   scene.add(land);
@@ -153,7 +170,7 @@ export function buildValley(kit: Kit, scene: THREE.Scene, wind: { value: number 
       '#include <begin_vertex>\n  transformed.x += sin(uWind * 1.6 + instanceMatrix[3][0] * 0.4 + instanceMatrix[3][2] * 0.3) * 0.2 * position.y;',
     );
   };
-  const tufts = kit.quality === 'low' ? 2400 : 8500;
+  const tufts = 8500;
   const grass = new THREE.InstancedMesh(blade, bladeMaterial, tufts);
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -169,7 +186,7 @@ export function buildValley(kit: Kit, scene: THREE.Scene, wind: { value: number 
     grass.setMatrixAt(i, m);
     const roll = rand();
     c.copy(meadow).lerp(roll > 0.5 ? dry : deep, rand()).multiplyScalar(1.05);
-    if (roll < 0.05) c.setHex(roll < 0.025 ? 0xe8e2f4 : 0xf0c94a);
+    if (roll < 0.05) c.setHex(roll < 0.025 ? 0xcfcd9a : 0xdcbc4c);
     grass.setColorAt(i, c);
   }
   grass.receiveShadow = true;
@@ -177,7 +194,7 @@ export function buildValley(kit: Kit, scene: THREE.Scene, wind: { value: number 
 
   // ---- the lake ------------------------------------------------------------
   const ripples = speckle(kit, 23, 10, 256, [0.8, 0.86, 0.9], [1, 1, 1], 0.8);
-  const water = new THREE.MeshStandardMaterial({ color: 0x4f7c93, roughness: 0.12, metalness: 0.35, bumpMap: ripples.bump, bumpScale: 1.4, map: ripples.map, envMapIntensity: 2.6 });
+  const water = new THREE.MeshStandardMaterial({ color: 0x4f7c93, roughness: 0.2, metalness: 0.35, bumpMap: ripples.bump, bumpScale: 3.2, map: ripples.map, envMapIntensity: 2.6 });
   ripples.bump.repeat.set(9, 14);
   ripples.map.repeat.set(9, 14);
   const lake = new THREE.Mesh(new THREE.CircleGeometry(1, 72).rotateX(-Math.PI / 2), water);
@@ -248,12 +265,17 @@ export function buildValley(kit: Kit, scene: THREE.Scene, wind: { value: number 
 
   const a = new THREE.Color();
   const b = new THREE.Color();
+  /** Counts frames: the sun is slow, so shadows are drawn again only on every second one. */
+  sun.shadow.autoUpdate = false;
+  sun.shadow.needsUpdate = true;
+  let turnOf = 0;
   const valley: Valley = {
     sunDirection: uniforms.uSun.value,
     evening: 0,
     cloud: new THREE.Color(1, 1, 1),
     lamps: 0,
     low: uniforms.uLow.value,
+    sunlight: new THREE.Color(),
     update(dt, day, weather) {
       let i = 0;
       while (i < HOURS.length - 2 && day > HOURS[i + 1].t) i += 1;
@@ -271,6 +293,12 @@ export function buildValley(kit: Kit, scene: THREE.Scene, wind: { value: number 
       sun.color.copy(a.setHex(from.sun)).lerp(b.setHex(to.sun), k);
       uniforms.uGlow.value.copy(sun.color);
       sun.intensity = lerp(from.power, to.power, k) * (1 - gloom * 0.8);
+      valley.sunlight.copy(sun.color).multiplyScalar(sun.intensity);
+      clouding.value = 0.3 * (1 - gloom) * (1 - smooth(0.76, 0.96, day));
+      // Quality can change between days, so what it decides is read as it goes.
+      grass.count = kit.quality === 'low' ? 2400 : kit.quality === 'medium' ? 5600 : tufts;
+      turnOf += 1;
+      if (turnOf % 2 === 0) sun.shadow.needsUpdate = true;
       fill.intensity = lerp(from.fill, to.fill, k) * (1 - gloom * 0.12);
       fog.density = lerp(0.0016, 0.0034, Math.max(weather.mist * 0.85, gloom * 0.6));
       fill.color.copy(uniforms.uLow.value).lerp(uniforms.uTop.value, 0.35).lerp(a.setRGB(1, 1, 1), 0.35);
@@ -291,6 +319,7 @@ export function buildValley(kit: Kit, scene: THREE.Scene, wind: { value: number 
       if (Math.abs(day - madeAt) > 0.03) { madeAt = day; reflect(); }
     },
   };
+  buildMeadow(kit, scene, wind);
   valley.update(0, 0, { mist: 1, gloom: 0, rain: 0, bow: 0, dusk: 0 });
   return valley;
 }
